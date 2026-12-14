@@ -44,7 +44,13 @@ notify() {
 
 abort_deploy() {
   log "ERROR: $1"
-  notify "$(printf 'SSL Renewal: deploy aborted\nHost: %s\n%s' "$(hostname -f 2>/dev/null || hostname)" "$1")"
+  local msg
+  msg="$(printf 'SSL Renewal: %s aborted\nHost: %s\n%s' "${mode#--}" "$(hostname -f 2>/dev/null || hostname)" "$1")"
+  if [[ "$mode" == --reconcile ]]; then
+    notify_stateful reconcile unhealthy "$1" "$msg" || log "WARNING: Telegram notification failed"
+  else
+    notify "$msg"
+  fi
   exit 1
 }
 
@@ -160,10 +166,13 @@ if [[ "$action" == probe ]]; then
      [[ "${current_chain%% *}" == "$expected_chain" ]] &&
      cert_pub="$(openssl x509 -in "$target/fullchain.pem" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)" &&
      key_pub="$(openssl pkey -in "$target/privkey.pem" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum)" &&
-     [[ "$cert_pub" == "$key_pub" ]] &&
-     systemctl is-active --quiet nginx && nginx -t; then
-    echo "Already synchronized"
-    exit 10
+     [[ "$cert_pub" == "$key_pub" ]]; then
+    if systemctl is-active --quiet nginx && nginx -t; then
+      echo "Already synchronized"
+      exit 10
+    fi
+    echo "Certificate matches, but Nginx is unhealthy; no certificate replacement attempted" >&2
+    exit 12
   fi
   exit 11
 fi
@@ -198,10 +207,13 @@ key_pub="$(openssl pkey -in "$stage/privkey.pem" -passin pass: -pubout -outform 
 if [[ "$action" == reconcile && -f "$target/fullchain.pem" && -f "$target/privkey.pem" ]]; then
   if current_chain="$(sha256sum "$target/fullchain.pem")" &&
      current_key="$(openssl pkey -in "$target/privkey.pem" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum)" &&
-     [[ "${current_chain%% *}" == "${actual_chain%% *}" && "$current_key" == "$key_pub" ]] &&
-     systemctl is-active --quiet nginx && nginx -t; then
-    echo "Already synchronized"
-    exit 10
+     [[ "${current_chain%% *}" == "${actual_chain%% *}" && "$current_key" == "$key_pub" ]]; then
+    if systemctl is-active --quiet nginx && nginx -t; then
+      echo "Already synchronized"
+      exit 10
+    fi
+    echo "Certificate matches, but Nginx is unhealthy; no certificate replacement attempted" >&2
+    exit 12
   fi
 fi
 
@@ -312,7 +324,16 @@ if (( ${#FAIL_NODES[@]} > 0 )); then
   printf -v failed_list '%s\n' "${FAIL_NODES[@]}"
   details+=$'\n\nFailed nodes:\n'"$failed_list"
 fi
-if [[ "$mode" != --reconcile ]] || (( ${#OK_NODES[@]} + ${#FAIL_NODES[@]} > 0 )); then
+if [[ "$mode" == --reconcile ]]; then
+  if (( ${#FAIL_NODES[@]} > 0 )); then
+    signature="$(printf '%s\n' "$fingerprint" "${FAIL_NODES[@]}")"
+    notify_stateful reconcile unhealthy "$signature" "${details:0:3500}" || log "WARNING: Telegram notification failed"
+  else
+    force=0
+    (( ${#OK_NODES[@]} == 0 )) || force=1
+    notify_stateful reconcile healthy "$fingerprint" "${details:0:3500}" "$force" || log "WARNING: Telegram notification failed"
+  fi
+else
   notify "${details:0:3500}"
 fi
 log "=== DEPLOY END: ${result} ==="
