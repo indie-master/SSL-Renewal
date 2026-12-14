@@ -75,7 +75,7 @@ sed -n "/<<'REMOTE'$/,/^REMOTE$/p" "$ROOT/scripts/deploy-certs.sh" | sed '1d;$d'
 bash -n "$tmp/transaction.sh"
 old_fp="$(certificate_fingerprint "$tmp/old/fullchain.pem")"
 new_fp="$(certificate_fingerprint "$tmp/new/fullchain.pem")"
-export TEST_TARGET="$tmp/target" TEST_NEW_FP="$new_fp"
+export TEST_TARGET="$tmp/target" TEST_NEW_FP="$new_fp" TEST_STARTED="$tmp/nginx-started"
 cat > "$tmp/bin/nginx" <<'MOCK'
 #!/usr/bin/env bash
 if [[ "${KILL_TEST:-0}" == 1 ]]; then
@@ -90,6 +90,14 @@ exit 0
 MOCK
 cat > "$tmp/bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
+if [[ "$1" == is-active && "${SIMULATE_STOPPED:-0}" == 1 ]]; then
+  [[ -f "$TEST_STARTED" ]]
+  exit $?
+fi
+if [[ "$1" == start ]]; then
+  touch "$TEST_STARTED"
+  exit 0
+fi
 if [[ "$1" == reload && "${FAIL_RELOAD:-0}" == 1 ]]; then
   fp="$(openssl x509 -in "$TEST_TARGET/fullchain.pem" -noout -fingerprint -sha256)"
   [[ "$fp" != "$TEST_NEW_FP" ]] || exit 1
@@ -177,6 +185,38 @@ expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
 assert_restored
 echo "PASS: recovery can be interrupted and repeated safely"
 rm "$tmp/bin/mv"
+
+reset_target
+make_stage
+SIMULATE_STOPPED=1 expect_rc 1 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+assert_restored
+[[ ! -e "$TEST_STARTED" ]]
+make_stage
+KILL_TEST=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+SIMULATE_STOPPED=1 expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+assert_restored
+[[ -f "$TEST_STARTED" ]]
+rm "$TEST_STARTED"
+echo "PASS: restore previously active nginx after simulated reboot; no start on inactive preflight"
+
+make_stage
+stale="$stage"
+touch -d '2 days ago' "$stale"
+make_stage
+recent="$stage"
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+[[ ! -e "$stale" && -d "$recent" ]]
+rm -rf -- "$recent"
+make_stage
+first="$stage"
+printf 'v1\n' > "$first/pending"
+make_stage
+second="$stage"
+printf 'v1\n' > "$second/pending"
+expect_rc 1 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+[[ -f "$first/pending" && -f "$second/pending" ]]
+rm -rf -- "$first" "$second"
+echo "PASS: stale stage cleanup and fail-closed handling of ambiguous journals"
 
 old_chain="$(sha256sum "$tmp/old/fullchain.pem")"
 new_chain="$(sha256sum "$tmp/new/fullchain.pem")"
@@ -291,3 +331,11 @@ rm "$TEST_TARGET/privkey.pem"
 cp "$tmp/new/privkey.pem" "$TEST_TARGET/privkey.pem"
 expect_rc 1 bash "$tmp/fleet-check.sh" "$TEST_TARGET"
 echo "PASS: fleet checker rejects pending transaction and mismatched private key"
+
+# Validate the actual calendar expressions without starting any unit.
+if command -v systemd-analyze >/dev/null 2>&1; then
+  while IFS= read -r calendar; do
+    systemd-analyze calendar "$calendar" >/dev/null
+  done < <(sed -n 's/^OnCalendar=//p' "$ROOT/scripts/lib.sh")
+  echo "PASS: systemd monitor and reconciliation calendar expressions"
+fi
