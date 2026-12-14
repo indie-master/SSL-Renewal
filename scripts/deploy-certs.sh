@@ -87,7 +87,9 @@ remote_transaction() {
 set -euo pipefail
 umask 077
 target="$1"; stage="$2"; expected="$3"; action="${4:-deploy}"; expected_chain="${5:-}"
-[[ -d "$target" ]] || { [[ "$action" == recover ]] && exit 0; exit 1; }
+if [[ ! -d "$target" ]]; then
+  case "$action" in recover) exit 0 ;; probe) exit 11 ;; *) exit 1 ;; esac
+fi
 [[ "$(readlink -f -- "$target")" != / ]] || exit 1
 exec 9>"$target/.ssl-renewal.lock"
 flock -w 15 9 || { echo "Remote deployment lock is busy" >&2; exit 1; }
@@ -149,6 +151,22 @@ if (( ${#pending[@]} == 1 )); then
   fi
 fi
 [[ "$action" != recover ]] || exit 0
+
+# Probe before uploading. The transaction repeats the check under its
+# own lock to handle concurrent changes between the two SSH calls.
+if [[ "$action" == probe ]]; then
+  if [[ -f "$target/fullchain.pem" && -f "$target/privkey.pem" ]] &&
+     current_chain="$(sha256sum "$target/fullchain.pem")" &&
+     [[ "${current_chain%% *}" == "$expected_chain" ]] &&
+     cert_pub="$(openssl x509 -in "$target/fullchain.pem" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)" &&
+     key_pub="$(openssl pkey -in "$target/privkey.pem" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum)" &&
+     [[ "$cert_pub" == "$key_pub" ]] &&
+     systemctl is-active --quiet nginx && nginx -t; then
+    echo "Already synchronized"
+    exit 10
+  fi
+  exit 11
+fi
 [[ "$action" == deploy || "$action" == reconcile ]] || exit 1
 valid_stage "$stage" || exit 1
 
@@ -223,7 +241,15 @@ deploy_node() {
     remote_transaction "$node" recover '' '' ''
     return $?
   fi
-  [[ "$mode" != --reconcile ]] || action=reconcile
+  if [[ "$mode" == --reconcile ]]; then
+    action=reconcile
+    remote_transaction "$node" probe '' "$fingerprint" "$chain_hash" || rc=$?
+    case "$rc" in
+      10) return 10 ;;
+      11) rc=0 ;;
+      *) return 1 ;;
+    esac
+  fi
   stage="$(timeout 35s ssh -n "${ssh_opts[@]}" "$node" \
     "umask 077; mkdir -p -- '${TARGET_DIR}' && mktemp -d '${TARGET_DIR}/.ssl-renewal-stage.XXXXXXXX'")" || return 1
   [[ "$stage" == "$TARGET_DIR"/.ssl-renewal-stage.* && "${stage##*/}" =~ ^\.ssl-renewal-stage\.[a-zA-Z0-9]{8}$ &&
