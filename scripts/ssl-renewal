@@ -39,6 +39,10 @@ Usage:
   ssl-renewal issue
   ssl-renewal dry-run
   ssl-renewal deploy
+  ssl-renewal reconcile
+  ssl-renewal recover
+  ssl-renewal reconcile-enable
+  ssl-renewal reconcile-disable
   ssl-renewal notify-test
   ssl-renewal edit-config
   ssl-renewal paths
@@ -66,7 +70,7 @@ do_status() {
   nginx -t 2>/dev/null || true
   echo
   echo "--- Certbot timers ---"
-  systemctl list-timers --all | grep -E "certbot|ssl-renewal-monitor" || true
+  systemctl list-timers --all | grep -E "certbot|ssl-renewal-(monitor|reconcile)" || true
 }
 
 do_start() { ensure_config_loaded; require_role_main; local timer; timer="$(detect_certbot_timer_unit)"; [[ -n "$timer" ]] || { echo "Certbot timer not found." >&2; exit 1; }; systemctl start "$timer"; systemctl status "$timer" --no-pager || true; }
@@ -169,6 +173,10 @@ case "$cmd" in
   issue) do_issue ;;
   dry-run) do_dry_run ;;
   deploy) do_deploy ;;
+  reconcile) ensure_config_loaded; require_role_main; "${APP_DIR}/deploy-certs.sh" --reconcile ;;
+  recover) ensure_config_loaded; require_role_main; "${APP_DIR}/deploy-certs.sh" --recover ;;
+  reconcile-enable) ensure_config_loaded; require_role_main; enable_reconcile ;;
+  reconcile-disable) ensure_config_loaded; require_role_main; systemctl disable --now ssl-renewal-reconcile.timer ;;
   notify-test) do_notify_test ;;
   edit-config) do_edit_config ;;
   paths) ensure_config_loaded; show_paths ;;
