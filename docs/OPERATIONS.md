@@ -5,6 +5,9 @@
 - Issue/renew now: `ssl-renewal issue`
 - Test renewal flow: `ssl-renewal dry-run`
 - Push current certs: `ssl-renewal deploy`
+- Retry delivery only where required: `ssl-renewal reconcile`
+- Recover pending deployment journals: `ssl-renewal recover`
+- Automatic delivery retry: `ssl-renewal reconcile-enable`, `ssl-renewal reconcile-disable`
 - Health check: `ssl-renewal doctor`
 - Certificate validity and key check: `ssl-renewal check`
 - Fleet consistency and optional TLS endpoints: `ssl-renewal check --fleet`
@@ -78,7 +81,18 @@ ssl-renewal notify-test    # if Telegram is enabled
 
 The runtime-only upgrade makes a private backup under `/opt/ssl-renewal/.upgrade-backup.*` and leaves configuration, credentials, certificates, hooks and timers unchanged. It does not issue a new certificate. Existing nodes which only receive files over SSH do not require a separate installation. Check the existing `CERT_NAME`, `CERT_DIR` and `TARGET_DIR` before issuing.
 
-After verifying Telegram delivery, enable the new monitor explicitly on main. Check its journal and next run. Do not enable unattended monitoring until the fleet and optional endpoint inventory are correct.
+After verifying Telegram delivery, enable the monitor explicitly on main. Check its journal and next run. Do not enable unattended monitoring until the fleet and optional endpoint inventory are correct.
+
+After a controlled deployment and recovery acceptance test, enable the optional reconciliation timer separately:
+
+```bash
+ssl-renewal reconcile
+ssl-renewal reconcile-enable
+systemctl list-timers --all ssl-renewal-reconcile.timer
+journalctl -u ssl-renewal-reconcile.service -n 50 --no-pager
+```
+
+The scheduler retries delivery every 15 minutes and does not issue certificates. Disable it before planned node maintenance. Both timers and Certbot renewal are independent.
 
 ## Rollback
 
@@ -86,12 +100,13 @@ After verifying Telegram delivery, enable the new monitor explicitly on main. Ch
 - For nginx path patch rollbacks, use backups from:
   - `/root/nginx-ssl-renewal-backup-<timestamp>/`
 - Restore previous scripts in `/opt/ssl-renewal/` from backup or version control during a maintenance window (disable the new monitor first if reverting to a version without it).
-- A failed node activation attempts to restore its previous certificate and key. If recovery is incomplete, inspect the reported private `.ssl-renewal-stage.*` directory before retrying. Do not remove it blindly.
+- A failed node activation attempts to restore its previous certificate and key. After a process interruption, run `ssl-renewal recover` to restore pending transactions, even if the source certificate is unavailable. Reconciliation also recovers pending transactions before activation. If recovery is incomplete, inspect the reported private `.ssl-renewal-stage.*` directory; never remove a pending journal blindly.
+- Disable reconciliation and monitoring before rolling back to a runtime that lacks those commands. Preserve pending journals and private backups.
 - Node renewal disable now masks the known Certbot units without deleting renewal definitions, archives or hooks. Review any separately configured cron jobs manually.
 
 ## Uninstall (manual)
 
-0. Disable scheduled monitoring with `ssl-renewal monitor-disable` if enabled; remove its two systemd unit files and run `systemctl daemon-reload` if uninstalling completely.
+0. Disable scheduled reconciliation and monitoring with `ssl-renewal reconcile-disable` and `ssl-renewal monitor-disable` if enabled. Remove their four systemd unit files and run `systemctl daemon-reload` if uninstalling completely.
 1. Remove CLI symlink: `/usr/local/bin/ssl-renewal`
 2. Remove app files: `/opt/ssl-renewal`
 3. Remove config: `/etc/ssl-renewal`
