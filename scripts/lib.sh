@@ -283,108 +283,65 @@ check_fleet() {
   (( failed == 0 )) || return 2
 }
 
+# Optional direct origin checks. CDN endpoints can legitimately serve a
+# different certificate, so never infer endpoint names from wildcard SANs.
+check_endpoints() {
+  local file="${ENDPOINTS_FILE:-${ETC_DIR:-/etc/ssl-renewal}/endpoints.txt}"
+  local address sni extra actual expected count=0 failed=0 port
+  if [[ ! -e "$file" ]]; then
+    echo "TLS endpoints: SKIPPED (no endpoints file)"
+    return 0
+  fi
+  [[ -r "$file" ]] || { echo "TLS endpoints: unreadable file"; return 3; }
+  expected="$(certificate_fingerprint "${CERT_DIR}/fullchain.pem")" || return 3
+  while read -r address sni extra || [[ -n "$address" ]]; do
+    [[ -z "$address" || "$address" == \#* ]] && continue
+    count=$((count+1))
+    if [[ ! "$address" =~ ^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):[0-9]{1,5}$ ||
+          "$address" == -* || ! "$sni" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || -n "$extra" ]]; then
+      echo "FAIL: invalid endpoint entry"; failed=$((failed+1)); continue
+    fi
+    port="${address##*:}"
+    if (( 10#$port < 1 || 10#$port > 65535 )); then
+      echo "FAIL: invalid endpoint port"; failed=$((failed+1)); continue
+    fi
+    if actual="$(set -o pipefail; timeout 20s openssl s_client -connect "$address" -servername "$sni" \
+        -verify_hostname "$sni" -verify_return_error -CApath /etc/ssl/certs -showcerts </dev/null 2>/dev/null |
+        openssl x509 -noout -fingerprint -sha256 2>/dev/null)" && [[ "$actual" == "$expected" ]]; then
+      printf 'OK: TLS %s (SNI %s, matching trusted leaf)\n' "$address" "$sni"
+    else
+      printf 'FAIL: TLS %s (SNI %s, connection, trust, name or fingerprint mismatch)\n' "$address" "$sni"
+      failed=$((failed+1))
+    fi
+  done < "$file"
+  printf 'TLS endpoints: %s/%s verified, %s failed\n' "$((count-failed))" "$count" "$failed"
+  (( failed == 0 )) || return 2
+}
+
 check_health() {
-  local rc=0 fleet_rc=0
+  local rc=0 fleet_rc=0 endpoint_rc=0
   certificate_report || rc=$?
   if [[ "${1:-}" == --fleet ]]; then
     check_fleet || fleet_rc=$?
     (( fleet_rc <= rc )) || rc=$fleet_rc
+    check_endpoints || endpoint_rc=$?
+    (( endpoint_rc <= rc )) || rc=$endpoint_rc
   fi
   return "$rc"
 }
 
 monitor_health() {
-  local report rc=0
+  local report rc=0 timer
   report="$(check_health --fleet)" || rc=$?
-  local timer
   timer="$(detect_certbot_timer_unit)" || timer=""
   if [[ -z "$timer" ]] || ! systemctl is-active --quiet "$timer"; then
-    report+=
-  printf '%s\n' "$report"
-  if (( rc != 0 )); then
-    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
-      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
-        echo "WARNING: Telegram alert failed; see system journal." >&2
-    else
-      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
-    fi
-  fi
-  return "$rc"
-}
-
-enable_monitor() {
-  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
-  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
-  cat > /etc/systemd/system/ssl-renewal-monitor.service <<'UNIT'
-[Unit]
-Description=SSL Renewal certificate health and fleet check
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/ssl-renewal monitor
-TimeoutStartSec=2h
-UNIT
-  cat > /etc/systemd/system/ssl-renewal-monitor.timer <<'UNIT'
-[Unit]
-Description=Check SSL Renewal certificates every six hours
-
-[Timer]
-OnCalendar=*-*-* 00,06,12,18:00:00
-Persistent=true
-RandomizedDelaySec=300
-
-[Install]
-WantedBy=timers.target
-UNIT
-  systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
-}
-\nRenewal timer: INACTIVE or missing'
+    report+=$'\nRenewal timer: INACTIVE or missing'
     (( rc >= 2 )) || rc=2
+  elif [[ "$(systemctl is-enabled "$timer" 2>/dev/null || true)" != enabled ]]; then
+    report+=$'\nRenewal timer: active but not persistently enabled ('"$timer"')'
+    (( rc >= 1 )) || rc=1
   else
-    report+=
-  printf '%s\n' "$report"
-  if (( rc != 0 )); then
-    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
-      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
-        echo "WARNING: Telegram alert failed; see system journal." >&2
-    else
-      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
-    fi
-  fi
-  return "$rc"
-}
-
-enable_monitor() {
-  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
-  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
-  cat > /etc/systemd/system/ssl-renewal-monitor.service <<'UNIT'
-[Unit]
-Description=SSL Renewal certificate health and fleet check
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/ssl-renewal monitor
-TimeoutStartSec=2h
-UNIT
-  cat > /etc/systemd/system/ssl-renewal-monitor.timer <<'UNIT'
-[Unit]
-Description=Check SSL Renewal certificates every six hours
-
-[Timer]
-OnCalendar=*-*-* 00,06,12,18:00:00
-Persistent=true
-RandomizedDelaySec=300
-
-[Install]
-WantedBy=timers.target
-UNIT
-  systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
-}
-\nRenewal timer: active ('"$timer"')'
+    report+=$'\nRenewal timer: active and enabled ('"$timer"')'
   fi
   printf '%s\n' "$report"
   if (( rc != 0 )); then
