@@ -43,13 +43,9 @@ done
 
 echo "Checking repository sanitization markers..."
 MARKER_REGEX='DEVELOPER_[A-Z_]+|[[:alnum:]._-]+\.ru'
-if command -v rg >/dev/null 2>&1; then
-  if rg -n "$MARKER_REGEX" README.md docs install.sh scripts bootstrap.sh; then
-    echo "Found disallowed/private markers" >&2
-    exit 1
-  fi
-else
-  echo "WARN: rg not found; skipping sanitization marker scan"
+if grep -R -n -E "$MARKER_REGEX" README.md docs install.sh scripts bootstrap.sh; then
+  echo "Found disallowed/private markers" >&2
+  exit 1
 fi
 
 echo "Running certificate and deployment regression tests..."
