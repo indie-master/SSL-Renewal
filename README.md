@@ -333,7 +333,7 @@ systemctl list-timers --all ssl-renewal-monitor.timer
 journalctl -u ssl-renewal-monitor.service -n 50 --no-pager
 ```
 
-It runs every six hours, including missed scheduled runs after downtime. It checks expiry, the renewal timer, the deployed certificate fingerprint and Nginx service state. Problems are reported to the configured Telegram chat/topic and journal. Alerts repeat on each scheduled unhealthy check. The monitor does not issue certificates or reload services.
+It runs every six hours, including missed scheduled runs after downtime. It checks expiry, the renewal timer, the last available renewal service result, the deployed chain and key, pending deployment journals and Nginx service state. Problems are reported to the configured Telegram chat/topic and journal. Identical incidents are suppressed for six hours; changed incidents and recovery are reported. The monitor does not issue certificates or reload services.
 
 For actual served-certificate checks, optionally create `/etc/ssl-renewal/endpoints.txt` (or set `ENDPOINTS_FILE`), one direct-origin address and SNI name per line:
 
@@ -353,7 +353,26 @@ Deploy takes a private snapshot and checks the certificate validity and key matc
 
 The Telegram deployment summary includes the exact validity dates, remaining days, certificate health, and counts of successful/failed nodes. Notification failure does not invalidate a successful deployment; it is logged separately.
 
-The pair of file replacements is not globally atomic across the fleet. Unexpected power loss or a forced process kill may require inspecting retained staging directories. A successful reload is not a public TLS handshake; configure endpoint checks for that additional assurance.
+A durable journal records the original files before the first replacement. If the remote transaction is interrupted, the next reconciliation or explicit recovery restores the previous pair before proceeding. Restoration does not consume backups, so an interrupted restoration can be retried. When Nginx was active before deployment but stopped after an interruption, recovery can start it after restoring the old files and passing `nginx -t`. A normal deployment refuses to start an inactive Nginx service.
+
+The two file replacements are not one atomic filesystem operation, and deployment is not globally atomic across the fleet. Recovery assumes the target filesystem and its durable journal survive. Ambiguous or damaged journals require manual investigation. A successful reload is not a public TLS handshake; configure endpoint checks for that additional assurance.
+
+### Automatic delivery retry
+
+After a controlled deployment test, enable reconciliation explicitly on main:
+
+```bash
+ssl-renewal reconcile          # compare and deliver only where required
+ssl-renewal reconcile-enable   # repeat every 15 minutes
+ssl-renewal reconcile-disable
+ssl-renewal recover            # restore pending transactions without issuing a certificate
+```
+
+Reconciliation uses the validated certificate already on main; it never invokes Certbot or ACME. It probes each node before transfer, skips matching pairs on healthy nodes, and does not replace a matching pair merely because Nginx is unhealthy. Failed nodes are retried on subsequent runs. A pending transaction is recovered before the next activation. The retry timer is separate from the monitoring and Certbot timers, and remains disabled until explicitly enabled.
+
+If the source certificate is invalid or missing, reconciliation refuses to distribute it; explicit recovery remains available. Unjournaled staging directories older than 24 hours are cleaned on subsequent remote operations, while recent uploads and unresolved journals are retained. The retry timer uses the currently configured node inventory. Review that inventory and the authoritative main certificate before enabling automatic writes.
+
+Telegram alerts for repeated reconciliation failures are deduplicated for six hours, with recovery notifications when delivery succeeds. Notification state is stored in a private local state directory (`STATE_DIR`, default `/opt/ssl-renewal/state`); failed sends do not advance that state.
 
 ---
 
@@ -401,6 +420,10 @@ ssl-renewal disable
 ssl-renewal issue
 ssl-renewal dry-run
 ssl-renewal deploy
+ssl-renewal reconcile
+ssl-renewal recover
+ssl-renewal reconcile-enable
+ssl-renewal reconcile-disable
 ssl-renewal notify-test
 ssl-renewal edit-config
 ssl-renewal paths
