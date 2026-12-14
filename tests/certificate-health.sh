@@ -78,6 +78,10 @@ new_fp="$(certificate_fingerprint "$tmp/new/fullchain.pem")"
 export TEST_TARGET="$tmp/target" TEST_NEW_FP="$new_fp"
 cat > "$tmp/bin/nginx" <<'MOCK'
 #!/usr/bin/env bash
+if [[ "${KILL_TEST:-0}" == 1 ]]; then
+  kill -KILL "$PPID"
+  exit 1
+fi
 if [[ "${FAIL_TEST:-0}" == 1 ]]; then
   fp="$(openssl x509 -in "$TEST_TARGET/fullchain.pem" -noout -fingerprint -sha256)"
   [[ "$fp" != "$TEST_NEW_FP" ]] || exit 1
@@ -130,6 +134,63 @@ expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
 [[ "$(stat -c '%a' "$TEST_TARGET/privkey.pem")" == 600 ]]
 [[ ! -e "$stage" ]]
 echo "PASS: deployment activation, key mismatch, Nginx test/reload rollback"
+
+# Hard-kill the remote shell after it has replaced both files but before
+# Nginx validation. The next recovery must restore the exact prior pair.
+reset_target
+make_stage
+KILL_TEST=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+[[ -f "$stage/pending" ]]
+[[ "$(certificate_fingerprint "$TEST_TARGET/fullchain.pem")" == "$new_fp" ]]
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+assert_restored
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+assert_restored
+echo "PASS: durable journal and idempotent recovery after SIGKILL"
+
+# A crash after just one file replacement must also be recoverable.
+reset_target
+make_stage
+cat > "$tmp/bin/mv" <<'MOCK'
+#!/usr/bin/env bash
+/usr/bin/mv "$@" || exit
+if [[ "${KILL_AFTER_CERT:-0}" == 1 && "${*: -1}" == "$TEST_TARGET/fullchain.pem" ]]; then
+  kill -KILL "$PPID"
+fi
+MOCK
+chmod +x "$tmp/bin/mv"
+KILL_AFTER_CERT=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+[[ -f "$stage/pending" ]]
+[[ "$(certificate_fingerprint "$TEST_TARGET/fullchain.pem")" == "$new_fp" ]]
+[[ -L "$TEST_TARGET/privkey.pem" ]]
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+assert_restored
+echo "PASS: recovery of mixed certificate/key pair after interrupted rename"
+
+# A second crash during rollback must not consume the backup files.
+reset_target
+make_stage
+KILL_TEST=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+KILL_AFTER_CERT=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+[[ -f "$stage/pending" && -L "$stage/previous-fullchain.pem" && -L "$stage/previous-privkey.pem" ]]
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "" recover ""
+assert_restored
+echo "PASS: recovery can be interrupted and repeated safely"
+rm "$tmp/bin/mv"
+
+old_chain="$(sha256sum "$tmp/old/fullchain.pem")"
+new_chain="$(sha256sum "$tmp/new/fullchain.pem")"
+expect_rc 10 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "${old_fp#*=}" probe "${old_chain%% *}"
+expect_rc 11 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "${new_fp#*=}" probe "${new_chain%% *}"
+make_stage
+expect_rc 0 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}" reconcile "${new_chain%% *}"
+expect_rc 10 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "${new_fp#*=}" probe "${new_chain%% *}"
+make_stage
+expect_rc 10 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}" reconcile "${new_chain%% *}"
+[[ ! -e "$stage" ]]
+FAIL_TEST=1 expect_rc 12 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "${new_fp#*=}" probe "${new_chain%% *}"
+[[ "$(certificate_fingerprint "$TEST_TARGET/fullchain.pem")" == "$new_fp" ]]
+echo "PASS: reconciliation skips matching nodes and refuses unnecessary replacement"
 
 # Test the real sender against a fake curl, never contact Telegram.
 sed "s|^CONFIG=.*|CONFIG=\"$tmp/telegram.env\"|" "$ROOT/scripts/telegram-notify.sh" > "$tmp/telegram.sh"
@@ -194,9 +255,17 @@ SSH_RESULT=mismatch expect_rc 2 check_health --fleet
 grep -Fq 'certificate differs' "$tmp/result"
 SSH_RESULT=unreachable expect_rc 2 check_health --fleet
 TELEGRAM_ENABLED=1
-notify_tg() { printf '%s\n' "$1" > "$tmp/alert"; }
+STATE_DIR="$tmp/state"
+notify_tg() { printf '%s\n' "$1" > "$tmp/alert"; printf 'sent\n' >> "$tmp/alert-count"; }
 expect_rc 0 monitor_health
 [[ ! -e "$tmp/alert" ]]
 TIMER_ACTIVE=0 expect_rc 2 monitor_health
 grep -Fq 'Renewal timer: INACTIVE or missing' "$tmp/alert"
-echo "PASS: fleet mismatch, SSH failure and inactive renewal timer alerts"
+TIMER_ACTIVE=0 expect_rc 2 monitor_health
+[[ "$(wc -l < "$tmp/alert-count")" == 1 ]]
+expect_rc 0 monitor_health
+grep -Fq 'health restored' "$tmp/alert"
+[[ "$(wc -l < "$tmp/alert-count")" == 2 ]]
+expect_rc 0 monitor_health
+[[ "$(wc -l < "$tmp/alert-count")" == 2 ]]
+echo "PASS: fleet mismatch, SSH failure, timer alerts, deduplication and recovery notification"
