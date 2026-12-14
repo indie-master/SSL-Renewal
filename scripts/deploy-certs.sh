@@ -15,6 +15,11 @@ fi
 load_config
 
 [[ "${ROLE}" == main ]] || { echo "Deploy is available only on main." >&2; exit 1; }
+# Certbot directory hooks can run for other independent lineages.
+if [[ -n "${RENEWED_LINEAGE:-}" && "$(readlink -f -- "$RENEWED_LINEAGE")" != "$(readlink -f -- "$CERT_DIR")" ]]; then
+  echo "Skipping deployment for unrelated certificate lineage"
+  exit 0
+fi
 
 mkdir -p "${LOG_DIR}"
 LOG_FILE="${LOG_DIR}/deploy-certs.log"
@@ -67,7 +72,7 @@ deploy_node() {
     "umask 077; mkdir -p -- '${TARGET_DIR}' && mktemp -d '${TARGET_DIR}/.ssl-renewal-stage.XXXXXXXX'")" || return 1
   [[ "$stage" == "$TARGET_DIR"/.ssl-renewal-stage.* && "${stage##*.}" =~ ^[a-zA-Z0-9]{8}$ &&
      "$stage" =~ ^/[a-zA-Z0-9._/-]+$ ]] || { log "ERROR: unexpected remote staging path"; return 1; }
-  if ! timeout 90s scp -q "${ssh_opts[@]}" "$snapshot/fullchain.pem" "$snapshot/privkey.pem" "$node:$stage/"; then
+  if ! timeout 90s scp -q "${ssh_opts[@]}" "$snapshot/fullchain.pem" "$snapshot/privkey.pem" "$node:$stage/" </dev/null; then
     timeout 35s ssh -n "${ssh_opts[@]}" "$node" "rm -rf -- '$stage'" || true
     log "ERROR: certificate transfer failed"
     return 1
@@ -78,7 +83,7 @@ set -euo pipefail
 umask 077
 target="$1"; stage="$2"; expected="$3"
 exec 9>"$target/.ssl-renewal.lock"
-flock -w 15 9 || { echo "Remote deployment lock is busy" >&2; exit 1; }
+flock -w 15 9 || { echo "Remote deployment lock is busy" >&2; rm -rf -- "$stage"; exit 1; }
 changed=0
 cleanup() {
   local rc=$? rollback_ok=1 name
