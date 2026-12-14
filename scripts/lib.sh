@@ -32,9 +32,11 @@ notify_tg() {
 }
 
 detect_certbot_timer_unit() {
-  if systemctl list-unit-files | grep -q '^snap\.certbot\.renew\.timer'; then
+  local units
+  units="$(systemctl list-unit-files --no-legend)" || return 1
+  if grep -q '^snap\.certbot\.renew\.timer' <<< "$units"; then
     echo "snap.certbot.renew.timer"
-  elif systemctl list-unit-files | grep -q '^certbot\.timer'; then
+  elif grep -q '^certbot\.timer' <<< "$units"; then
     echo "certbot.timer"
   else
     echo ""
@@ -277,6 +279,7 @@ check_fleet() {
     fi
   done < "$NODES_FILE"
   printf 'Fleet: %s/%s verified, %s failed\n' "$((count-failed))" "$count" "$failed"
+  (( count > 0 )) || { echo "Fleet: no nodes configured"; return 1; }
   (( failed == 0 )) || return 2
 }
 
@@ -293,6 +296,96 @@ check_health() {
 monitor_health() {
   local report rc=0
   report="$(check_health --fleet)" || rc=$?
+  local timer
+  timer="$(detect_certbot_timer_unit)" || timer=""
+  if [[ -z "$timer" ]] || ! systemctl is-active --quiet "$timer"; then
+    report+=
+  printf '%s\n' "$report"
+  if (( rc != 0 )); then
+    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
+      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
+        echo "WARNING: Telegram alert failed; see system journal." >&2
+    else
+      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
+    fi
+  fi
+  return "$rc"
+}
+
+enable_monitor() {
+  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
+  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
+  cat > /etc/systemd/system/ssl-renewal-monitor.service <<'UNIT'
+[Unit]
+Description=SSL Renewal certificate health and fleet check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ssl-renewal monitor
+TimeoutStartSec=2h
+UNIT
+  cat > /etc/systemd/system/ssl-renewal-monitor.timer <<'UNIT'
+[Unit]
+Description=Check SSL Renewal certificates every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
+}
+\nRenewal timer: INACTIVE or missing'
+    (( rc >= 2 )) || rc=2
+  else
+    report+=
+  printf '%s\n' "$report"
+  if (( rc != 0 )); then
+    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
+      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
+        echo "WARNING: Telegram alert failed; see system journal." >&2
+    else
+      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
+    fi
+  fi
+  return "$rc"
+}
+
+enable_monitor() {
+  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
+  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
+  cat > /etc/systemd/system/ssl-renewal-monitor.service <<'UNIT'
+[Unit]
+Description=SSL Renewal certificate health and fleet check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ssl-renewal monitor
+TimeoutStartSec=2h
+UNIT
+  cat > /etc/systemd/system/ssl-renewal-monitor.timer <<'UNIT'
+[Unit]
+Description=Check SSL Renewal certificates every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
+}
+\nRenewal timer: active ('"$timer"')'
+  fi
   printf '%s\n' "$report"
   if (( rc != 0 )); then
     if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
