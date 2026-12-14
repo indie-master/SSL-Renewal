@@ -223,21 +223,22 @@ grep -q 'chat not found' "$tmp/result"
 echo "PASS: Telegram topic, normal chat, API error and token not in argv"
 
 # Test fleet comparison and monitoring without network or real systemd.
-export TEST_OLD_FP="$old_fp"
+export TEST_OLD_FP="$old_fp" TEST_OLD_CHAIN="${old_chain%% *}" TEST_NEW_CHAIN="${new_chain%% *}"
 cat > "$tmp/bin/ssh" <<'MOCK'
 #!/usr/bin/env bash
 case "${SSH_RESULT:-match}" in
-  match) printf 'SHA256 Fingerprint=%s\n' "${TEST_OLD_FP#*=}" ;;
-  mismatch) printf 'SHA256 Fingerprint=%s\n' "${TEST_NEW_FP#*=}" ;;
+  match) printf '%s\n' "$TEST_OLD_CHAIN" ;;
+  mismatch) printf '%s\n' "$TEST_NEW_CHAIN" ;;
   *) exit 1 ;;
 esac
 MOCK
 cat > "$tmp/bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
 case "$1" in
-  list-unit-files) echo "certbot.timer enabled" ;;
+  list-unit-files) printf '%s\n' "certbot.timer enabled" "certbot.service static" ;;
   is-active) [[ "${TIMER_ACTIVE:-1}" == 1 ]] ;;
   is-enabled) echo enabled ;;
+  show) echo "${RENEWAL_RESULT:-success}" ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -268,4 +269,25 @@ grep -Fq 'health restored' "$tmp/alert"
 [[ "$(wc -l < "$tmp/alert-count")" == 2 ]]
 expect_rc 0 monitor_health
 [[ "$(wc -l < "$tmp/alert-count")" == 2 ]]
-echo "PASS: fleet mismatch, SSH failure, timer alerts, deduplication and recovery notification"
+RENEWAL_RESULT=exit-code expect_rc 2 monitor_health
+grep -Fq 'Last renewal service result: exit-code' "$tmp/alert"
+[[ "$(wc -l < "$tmp/alert-count")" == 3 ]]
+expect_rc 0 monitor_health
+grep -Fq 'health restored' "$tmp/alert"
+[[ "$(wc -l < "$tmp/alert-count")" == 4 ]]
+echo "PASS: fleet mismatch, SSH failure, timer and renewal failure alerts, deduplication and recovery notification"
+
+# Test the real read-only remote fleet check independently of SSH.
+sed -n "/<<'FLEET_CHECK'$/,/^FLEET_CHECK$/p" "$ROOT/scripts/lib.sh" | sed '1d;$d' > "$tmp/fleet-check.sh"
+[[ -s "$tmp/fleet-check.sh" ]]
+reset_target
+expect_rc 0 bash "$tmp/fleet-check.sh" "$TEST_TARGET"
+grep -Fxq "${old_chain%% *}" "$tmp/result"
+make_stage
+printf 'v1\n' > "$stage/pending"
+expect_rc 1 bash "$tmp/fleet-check.sh" "$TEST_TARGET"
+rm -rf -- "$stage"
+rm "$TEST_TARGET/privkey.pem"
+cp "$tmp/new/privkey.pem" "$TEST_TARGET/privkey.pem"
+expect_rc 1 bash "$tmp/fleet-check.sh" "$TEST_TARGET"
+echo "PASS: fleet checker rejects pending transaction and mismatched private key"
