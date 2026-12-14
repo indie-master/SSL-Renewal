@@ -5,6 +5,9 @@ Centralized SSL/TLS certificate automation for one **main server** and multiple 
 - Main server issues and renews certificates with Certbot + Cloudflare DNS challenge.
 - Node servers receive renewed certificates over SSH and use them in Nginx.
 - Nodes do **not** renew locally.
+- Certificate expiry, key matching, fleet consistency and optional live TLS checks.
+- Independent systemd monitor with Telegram alerts before expiry and on failures.
+- Staged deployment with validation and rollback on activation errors.
 
 This repository keeps the existing Bash workflow and improves safety, docs, and installation UX.
 
@@ -303,6 +306,57 @@ The thread ID is not the visual position of the topic. To discover it, send a me
 
 ---
 
+
+## Certificate health and monitoring
+
+`ssl-renewal status` shows the validity period in UTC, whole days remaining, certificate subject, issuer and SHA-256 fingerprint. The leaf certificate is also checked against its private key.
+
+```bash
+ssl-renewal check          # local certificate and key
+ssl-renewal check --fleet  # main certificate + SSH checks on every configured node
+ssl-renewal notify-test    # fails if Telegram cannot deliver
+```
+
+The check exits with 0 (healthy), 1 (warning), 2 (critical or fleet/endpoint failure), or 3 (invalid or unreadable local certificate/configuration). Default thresholds in `/etc/ssl-renewal/config.env`:
+
+```bash
+CERT_WARN_DAYS="21"
+CERT_CRITICAL_DAYS="7"
+```
+
+Enable the independent monitor on main **after** confirming the CLI and Telegram settings:
+
+```bash
+ssl-renewal monitor
+ssl-renewal monitor-enable
+systemctl list-timers --all ssl-renewal-monitor.timer
+journalctl -u ssl-renewal-monitor.service -n 50 --no-pager
+```
+
+It runs every six hours, including missed scheduled runs after downtime. It checks expiry, the renewal timer, the deployed certificate fingerprint and Nginx service state. Problems are reported to the configured Telegram chat/topic and journal. Alerts repeat on each scheduled unhealthy check. The monitor does not issue certificates or reload services.
+
+For actual served-certificate checks, optionally create `/etc/ssl-renewal/endpoints.txt` (or set `ENDPOINTS_FILE`), one direct-origin address and SNI name per line:
+
+```text
+# address:port              TLS server name
+192.0.2.10:443               app.example.com
+node2.example.net:443        app.example.com
+```
+
+Use endpoints that are supposed to serve the exact managed certificate. CDN edge endpoints may intentionally present a different certificate. The check verifies the public trust chain, SNI hostname and SHA-256 leaf fingerprint. Without the file, the live TLS check is explicitly skipped.
+
+Disable scheduled monitoring with `ssl-renewal monitor-disable`. The Certbot renewal schedule is independent and is not changed.
+
+## Deployment safety
+
+Deploy takes a private snapshot and checks the certificate validity and key match before contacting any node. Each node receives a unique private staging directory, validates the incoming certificate and key, backs up the old files (including symlinks), and tests and reloads Nginx. If activation fails, the previous files are restored and Nginx is reloaded where possible. Failed nodes are reported separately and deployments use bounded SSH timeouts and strict host-key checking.
+
+The Telegram deployment summary includes the exact validity dates, remaining days, certificate health, and counts of successful/failed nodes. Notification failure does not invalidate a successful deployment; it is logged separately.
+
+The pair of file replacements is not globally atomic across the fleet. Unexpected power loss or a forced process kill may require inspecting retained staging directories. A successful reload is not a public TLS handshake; configure endpoint checks for that additional assurance.
+
+---
+
 ## SSH onboarding for nodes
 
 Installer behavior on main:
@@ -334,6 +388,10 @@ chmod 600 ~/.ssh/authorized_keys
 ssl-renewal help
 ssl-renewal doctor
 ssl-renewal status
+ssl-renewal check [--fleet]
+ssl-renewal monitor
+ssl-renewal monitor-enable
+ssl-renewal monitor-disable
 ssl-renewal start
 ssl-renewal stop
 ssl-renewal restart
