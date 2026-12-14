@@ -12,16 +12,13 @@ REPO_SCRIPTS_DIR="${SCRIPT_DIR}/scripts"
 mkdir -p "${APP_DIR}" "${ETC_DIR}" "${APP_DIR}/logs"
 
 banner() {
-cat <<'BANNER'
-   _____ _____ _        ____                              _
-  / ____/ ____| |      |  _ \                            | |
- | (___| (___ | |      | |_) |___ _ __   _____      ____| |
-  \___ \\___ \| |      |  _ </ _ \ '_ \ / _ \ \ /\ / / _` |
-  ____) |___) | |____  | |_) |  __/ | | |  __/\ V  V / (_| |
- |_____/_____/|______| |____/ \___|_| |_|\___| \_/\_/ \__,_|
-
- SSL Renewal Toolkit
- Centralized certificate issuance, sync, and optional Telegram alerts
+  cat <<'BANNER'
+    .---.
+   /     \   SSL Renewal
+   |     |   Certificate Toolkit
+  +-------+
+  |   o   |
+  +-------+
 BANNER
 }
 
@@ -53,7 +50,7 @@ ensure_base_packages() {
   if [[ "$pm" == "apt" ]]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y curl openssh-client openssh-server ca-certificates nano grep sed gawk coreutils findutils rsync snapd jq
+    apt-get install -y curl openssh-client openssh-server ca-certificates nano grep sed gawk coreutils findutils rsync snapd jq openssl util-linux
   fi
 }
 
@@ -83,7 +80,7 @@ prompt_default() {
 prompt_secret() {
   local prompt="$1" value
   read -r -s -p "$prompt: " value || true
-  echo
+  echo >&2
   printf '%s' "$value"
 }
 
@@ -97,8 +94,8 @@ prompt_yes_no() {
 
 collect_nodes() {
   local nodes=()
-  echo
-  echo "Enter node list as user@host (blank line to finish)."
+  echo >&2
+  echo "Enter node list as user@host (blank line to finish)." >&2
   while true; do
     local line
     read -r -p "node> " line || true
@@ -268,6 +265,8 @@ TELEGRAM_ENABLED="${telegram_enabled}"
 TELEGRAM_BOT_TOKEN="${bot_token}"
 TELEGRAM_CHAT_ID="${chat_id}"
 TELEGRAM_MESSAGE_THREAD_ID="${thread_id}"
+CERT_WARN_DAYS="21"
+CERT_CRITICAL_DAYS="7"
 EOF2
   chmod 600 "${ETC_DIR}/config.env"
 }
@@ -400,22 +399,11 @@ main_install_flow() {
   mkdir -p /root/.secrets/certbot
   cf_ini="/root/.secrets/certbot/cloudflare.ini"
 
-  if prompt_yes_no "Add Cloudflare API Token now?" "Y"; then
-    cf_token="$(prompt_secret 'Cloudflare API Token')"
-    [[ -n "$cf_token" ]] || die "Cloudflare API Token is required when immediate setup is selected."
-    printf 'dns_cloudflare_api_token = %s\n' "$cf_token" > "$cf_ini"
-    chmod 600 "$cf_ini"
-  else
-    warn "Token skipped for now. Certificate issuance will be skipped until token is set."
-    cat > "$cf_ini" <<'EOF2'
-dns_cloudflare_api_token = PUT_YOUR_TOKEN_HERE
-EOF2
-    chmod 600 "$cf_ini"
-  fi
+  configure_cloudflare_credentials "$cf_ini"
 
   if prompt_yes_no "Enable Telegram notifications?" "N"; then
     telegram_enabled="1"
-    bot_token="$(prompt_default 'Telegram bot token' '')"
+    bot_token="$(prompt_secret 'Telegram bot token')"
     chat_id="$(prompt_default 'Telegram chat ID' '')"
     thread_id="$(prompt_default 'Telegram message thread ID (optional, for forum topics)' '')"
   fi
@@ -452,10 +440,7 @@ EOF2
   fi
 
   if [[ -s "${ETC_DIR}/nodes.txt" ]] && prompt_yes_no "Deploy certificates to nodes now?" "Y"; then
-    "${APP_DIR}/deploy-certs.sh" || true
-    if [[ -f "${APP_DIR}/.disable_nodes_after_first_deploy" ]]; then
-      "${APP_DIR}/disable-renew-on-nodes.sh" || true
-    fi
+    "${APP_DIR}/deploy-certs.sh" || warn "Deployment failed; inspect deploy-certs.log before disabling node renewal."
   fi
 
   cat <<'EOF2'
@@ -465,6 +450,8 @@ Recommended next commands:
   ssl-renewal doctor
   ssl-renewal status
   ssl-renewal dry-run
+  ssl-renewal check --fleet
+  ssl-renewal monitor-enable  # optional scheduled health checks
 EOF2
 }
 
@@ -488,10 +475,50 @@ Useful commands:
 EOF2
 }
 
+upgrade_runtime() {
+  [[ -f "${ETC_DIR}/config.env" ]] || die "No existing installation; use main or node."
+  local file backup stage
+  local files=(ssl-renewal lib.sh deploy-certs.sh telegram-notify.sh node-prep.sh node-nginx-patch.sh disable-renew-on-nodes.sh)
+  for file in "${files[@]}"; do
+    bash -n "${REPO_SCRIPTS_DIR}/$file" || die "Syntax check failed: $file"
+  done
+  exec 9>/run/lock/ssl-renewal-deploy.lock
+  flock -n 9 || die "A deployment is running; retry after it finishes."
+  umask 077
+  backup="$(mktemp -d "${APP_DIR}/.upgrade-backup.XXXXXXXX")"
+  stage="$(mktemp -d "${APP_DIR}/.upgrade-stage.XXXXXXXX")"
+  for file in "${files[@]}"; do
+    if [[ -e "${APP_DIR}/$file" ]]; then
+      cp -a -- "${APP_DIR}/$file" "$backup/$file"
+    fi
+    install -m 755 "${REPO_SCRIPTS_DIR}/$file" "$stage/$file"
+  done
+  for file in "${files[@]}"; do
+    if ! mv -fT -- "$stage/$file" "${APP_DIR}/$file"; then
+      warn "Upgrade failed; restoring previous runtime."
+      for file in "${files[@]}"; do
+        if [[ -e "$backup/$file" ]]; then
+          cp -a -- "$backup/$file" "${APP_DIR}/$file" || warn "Restore failed: $file"
+        fi
+      done
+      die "Backup: $backup"
+    fi
+  done
+  rmdir "$stage"
+  say "Runtime updated; backup: $backup"
+  say "Configuration, credentials, certificates, hooks and timers were not changed."
+  echo "Run: ssl-renewal status; ssl-renewal check --fleet (main); ssl-renewal notify-test"
+}
+
 main() {
   require_root
   ensure_scripts_present
   banner
+  if [[ "${1:-}" == upgrade ]]; then
+    upgrade_runtime
+    return
+  fi
+  [[ ! -e "${ETC_DIR}/config.env" ]] || die "Existing installation detected; use ./install.sh upgrade to preserve configuration."
   local pm role
   pm="$(detect_pkg_manager)"
   ensure_base_packages "$pm"
@@ -513,7 +540,7 @@ main() {
   case "$role" in
     main|--role=main) main_install_flow ;;
     node|--role=node) node_install_flow ;;
-    *) die "Usage: ./install.sh [main|node|--role=main|--role=node]" ;;
+    *) die "Usage: ./install.sh [main|node|upgrade|--role=main|--role=node]" ;;
   esac
 }
 
