@@ -301,13 +301,15 @@ certificate_report() {
   return "$rc"
 }
 
-# Read-only disk fingerprint and Nginx service check, not a public TLS probe.
+# Read-only disk check: validate the entire chain, key and pending journal.
+# A matching leaf alone is not sufficient after an interrupted deployment.
 check_fleet() {
   local expected node actual count=0 failed=0
   [[ "${ROLE:-}" == main ]] || { echo "Fleet check is available only on main."; return 3; }
   [[ -r "${NODES_FILE:-}" ]] || { echo "Fleet: nodes file unavailable"; return 3; }
-  [[ "${TARGET_DIR:-}" =~ ^/[a-zA-Z0-9._/-]+$ ]] || { echo "Fleet: unsupported target path"; return 3; }
-  expected="$(certificate_fingerprint "${CERT_DIR}/fullchain.pem")" || return 3
+  [[ "${TARGET_DIR:-}" =~ ^/[a-zA-Z0-9._/-]+$ && "$TARGET_DIR" != / ]] || { echo "Fleet: unsupported target path"; return 3; }
+  expected="$(sha256sum "${CERT_DIR}/fullchain.pem")" || return 3
+  expected="${expected%% *}"
   while IFS= read -r node || [[ -n "$node" ]]; do
     node="$(trim_csv_value "$node")"
     [[ -z "$node" || "$node" == \#* ]] && continue
@@ -315,15 +317,29 @@ check_fleet() {
     if [[ ! "$node" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]*$ ]]; then
       printf 'FAIL: invalid node entry\n'; failed=$((failed+1)); continue
     fi
-    if actual="$(timeout 35s ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$node" \
-        "systemctl is-active --quiet nginx && openssl x509 -in '${TARGET_DIR}/fullchain.pem' -noout -fingerprint -sha256" 2>/dev/null)"; then
-      if [[ "${actual#*=}" == "${expected#*=}" ]]; then
-        printf 'OK: %s (matching certificate, nginx active)\n' "$node"
+    if actual="$(timeout 35s ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$node" \
+        bash -s -- "$TARGET_DIR" <<'FLEET_CHECK'
+set -euo pipefail
+target="$1"
+shopt -s nullglob
+for pending in "$target"/.ssl-renewal-stage.*/pending; do
+  [[ ! -e "$pending" && ! -L "$pending" ]] || exit 1
+done
+systemctl is-active --quiet nginx
+cert_pub="$(openssl x509 -in "$target/fullchain.pem" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)"
+key_pub="$(openssl pkey -in "$target/privkey.pem" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum)"
+[[ "$cert_pub" == "$key_pub" ]]
+chain="$(sha256sum "$target/fullchain.pem")"
+printf '%s\n' "${chain%% *}"
+FLEET_CHECK
+)"; then
+      if [[ "$actual" == "$expected" ]]; then
+        printf 'OK: %s (matching chain and key, nginx active)\n' "$node"
       else
         printf 'FAIL: %s (certificate differs)\n' "$node"; failed=$((failed+1))
       fi
     else
-      printf 'FAIL: %s (SSH, certificate or nginx check failed)\n' "$node"; failed=$((failed+1))
+      printf 'FAIL: %s (SSH, certificate/key, nginx or pending transaction check failed)\n' "$node"; failed=$((failed+1))
     fi
   done < "$NODES_FILE"
   printf 'Fleet: %s/%s verified, %s failed\n' "$((count-failed))" "$count" "$failed"
