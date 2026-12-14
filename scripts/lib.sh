@@ -9,15 +9,13 @@ load_config() {
 }
 
 banner() {
-cat <<'BANNER'
-   _____ _____ _        ____                              _
-  / ____/ ____| |      |  _ \                            | |
- | (___| (___ | |      | |_) |___ _ __   _____      ____| |
-  \___ \\___ \| |      |  _ </ _ \ '_ \ / _ \ \ /\ / / _` |
-  ____) |___) | |____  | |_) |  __/ | | |  __/\ V  V / (_| |
- |_____/_____/|______| |____/ \___|_| |_|\___| \_/\_/ \__,_|
-
- SSL Renewal Toolkit
+  cat <<'BANNER'
+    .---.
+   /     \   SSL Renewal
+   |     |   Certificate Toolkit
+  +-------+
+  |   o   |
+  +-------+
 BANNER
 }
 
@@ -29,8 +27,8 @@ log() {
 notify_tg() {
   local message="${1:-}"
   [[ "${TELEGRAM_ENABLED:-0}" == "1" ]] || return 0
-  [[ -x "${APP_DIR}/telegram-notify.sh" ]] || return 0
-  "${APP_DIR}/telegram-notify.sh" "$message" || true
+  [[ -x "${APP_DIR}/telegram-notify.sh" ]] || { echo "Telegram sender is missing" >&2; return 1; }
+  "${APP_DIR}/telegram-notify.sh" "$message" "${2:-HTML}"
 }
 
 detect_certbot_timer_unit() {
@@ -201,4 +199,137 @@ cleanup_legacy_hooks() {
   fi
 
   echo "Legacy cleanup complete. Backup directory: ${backup_dir}"
+}
+
+# Return codes: 0 healthy, 1 warning, 2 critical, 3 invalid.
+certificate_fingerprint() {
+  openssl x509 -in "$1" -noout -fingerprint -sha256
+}
+
+certificate_report() {
+  local cert="${1:-${CERT_DIR}/fullchain.pem}" key="${2:-${CERT_DIR}/privkey.pem}"
+  local warn="${CERT_WARN_DAYS:-21}" critical="${CERT_CRITICAL_DAYS:-7}"
+  local dates start end start_epoch end_epoch now seconds days state rc cert_pub key_pub fingerprint
+  if [[ ! "$warn" =~ ^(0|[1-9][0-9]{0,3})$ || ! "$critical" =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( critical > warn || warn > 3650 )); then
+    echo "Certificate status: INVALID (invalid warning/critical thresholds)"
+    return 3
+  fi
+  if ! dates="$(openssl x509 -in "$cert" -noout -startdate -enddate 2>/dev/null)"; then
+    echo "Certificate status: INVALID (missing or unreadable certificate)"
+    return 3
+  fi
+  start="$(printf '%s\n' "$dates" | sed -n 's/^notBefore=//p')"
+  end="$(printf '%s\n' "$dates" | sed -n 's/^notAfter=//p')"
+  if [[ -z "$start" || -z "$end" ]] ||
+     ! start_epoch="$(date -u -d "$start" +%s 2>/dev/null)" ||
+     ! end_epoch="$(date -u -d "$end" +%s 2>/dev/null)" ||
+     ! now="$(date -u +%s)"; then
+    echo "Certificate status: INVALID (cannot parse validity dates)"
+    return 3
+  fi
+  seconds=$((end_epoch - now))
+  days=$((seconds / 86400))
+  state=HEALTHY; rc=0
+  if (( now < start_epoch || seconds <= 0 )); then
+    state=INVALID; rc=3
+  elif (( seconds <= critical * 86400 )); then
+    state=CRITICAL; rc=2
+  elif (( seconds <= warn * 86400 )); then
+    state=WARNING; rc=1
+  fi
+  if ! cert_pub="$(set -o pipefail; openssl x509 -in "$cert" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)" ||
+     ! key_pub="$(set -o pipefail; openssl pkey -in "$key" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum)" ||
+     [[ "$cert_pub" != "$key_pub" ]]; then
+    state="INVALID (missing or mismatched private key)"; rc=3
+  fi
+  printf 'Certificate status: %s\n' "$state"
+  printf 'Valid from (UTC): %s\nExpires (UTC): %s\nDays remaining (whole days): %s\n' \
+    "$(date -u -d "@$start_epoch" '+%Y-%m-%d %H:%M:%S')" "$(date -u -d "@$end_epoch" '+%Y-%m-%d %H:%M:%S')" "$days"
+  openssl x509 -in "$cert" -noout -subject -issuer 2>/dev/null || return 3
+  fingerprint="$(certificate_fingerprint "$cert")" || return 3
+  printf '%s\n' "$fingerprint"
+  return "$rc"
+}
+
+# Read-only disk fingerprint and Nginx service check, not a public TLS probe.
+check_fleet() {
+  local expected node actual count=0 failed=0
+  [[ "${ROLE:-}" == main ]] || { echo "Fleet check is available only on main."; return 3; }
+  [[ -r "${NODES_FILE:-}" ]] || { echo "Fleet: nodes file unavailable"; return 3; }
+  [[ "${TARGET_DIR:-}" =~ ^/[a-zA-Z0-9._/-]+$ ]] || { echo "Fleet: unsupported target path"; return 3; }
+  expected="$(certificate_fingerprint "${CERT_DIR}/fullchain.pem")" || return 3
+  while IFS= read -r node || [[ -n "$node" ]]; do
+    node="$(trim_csv_value "$node")"
+    [[ -z "$node" || "$node" == \#* ]] && continue
+    count=$((count+1))
+    if [[ ! "$node" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@:-]*$ ]]; then
+      printf 'FAIL: invalid node entry\n'; failed=$((failed+1)); continue
+    fi
+    if actual="$(timeout 35s ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$node" \
+        "systemctl is-active --quiet nginx && openssl x509 -in '${TARGET_DIR}/fullchain.pem' -noout -fingerprint -sha256" 2>/dev/null)"; then
+      if [[ "$actual" == "$expected" ]]; then
+        printf 'OK: %s (matching certificate, nginx active)\n' "$node"
+      else
+        printf 'FAIL: %s (certificate differs)\n' "$node"; failed=$((failed+1))
+      fi
+    else
+      printf 'FAIL: %s (SSH, certificate or nginx check failed)\n' "$node"; failed=$((failed+1))
+    fi
+  done < "$NODES_FILE"
+  printf 'Fleet: %s/%s verified, %s failed\n' "$((count-failed))" "$count" "$failed"
+  (( failed == 0 )) || return 2
+}
+
+check_health() {
+  local rc=0 fleet_rc=0
+  certificate_report || rc=$?
+  if [[ "${1:-}" == --fleet ]]; then
+    check_fleet || fleet_rc=$?
+    (( fleet_rc <= rc )) || rc=$fleet_rc
+  fi
+  return "$rc"
+}
+
+monitor_health() {
+  local report rc=0
+  report="$(check_health --fleet)" || rc=$?
+  printf '%s\n' "$report"
+  if (( rc != 0 )); then
+    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
+      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
+        echo "WARNING: Telegram alert failed; see system journal." >&2
+    else
+      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
+    fi
+  fi
+  return "$rc"
+}
+
+enable_monitor() {
+  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
+  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
+  cat > /etc/systemd/system/ssl-renewal-monitor.service <<'UNIT'
+[Unit]
+Description=SSL Renewal certificate health and fleet check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ssl-renewal monitor
+TimeoutStartSec=2h
+UNIT
+  cat > /etc/systemd/system/ssl-renewal-monitor.timer <<'UNIT'
+[Unit]
+Description=Check SSL Renewal certificates every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
 }
