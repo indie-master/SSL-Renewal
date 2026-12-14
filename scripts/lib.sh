@@ -208,10 +208,50 @@ certificate_fingerprint() {
   openssl x509 -in "$1" -noout -fingerprint -sha256
 }
 
+# Require the configured DNS names on main, not a particular CA-selected CN.
+# Extra SANs are allowed; missing configured SANs prevent deployment.
+check_certificate_sans() {
+  local cert="$1" output domain name entry missing=0
+  local -a domains args=()
+  local -A present=()
+  if ! output="$(openssl x509 -in "$cert" -noout -ext subjectAltName 2>/dev/null)"; then
+    echo "SAN coverage: unable to read certificate DNS names"
+    return 1
+  fi
+  while IFS= read -r entry; do
+    entry="$(trim_csv_value "$entry")"
+    [[ "$entry" == DNS:* ]] || continue
+    name="${entry#DNS:}"
+    name="${name,,}"
+    [[ -n "$name" ]] && present["$name"]=1
+  done < <(printf '%s\n' "$output" | tr ',' '\n')
+  build_domain_list domains
+  if (( ${#domains[@]} == 0 )); then
+    echo "SAN coverage: no configured domains"
+    return 1
+  fi
+  for domain in "${domains[@]}"; do
+    add_certbot_domains args "$domain"
+  done
+  local i
+  for ((i=1; i<${#args[@]}; i+=2)); do
+    name="${args[i],,}"
+    if [[ -z "${present[$name]:-}" ]]; then
+      printf 'Missing configured SAN: %s\n' "${args[i]}"
+      missing=$((missing+1))
+    fi
+  done
+  if (( missing > 0 )); then
+    printf 'SAN coverage: FAIL (%s missing)\n' "$missing"
+    return 1
+  fi
+  echo "SAN coverage: OK"
+}
+
 certificate_report() {
   local cert="${1:-${CERT_DIR}/fullchain.pem}" key="${2:-${CERT_DIR}/privkey.pem}"
   local warn="${CERT_WARN_DAYS:-21}" critical="${CERT_CRITICAL_DAYS:-7}"
-  local dates start end start_epoch end_epoch now seconds days state rc cert_pub key_pub fingerprint
+  local dates start end start_epoch end_epoch now seconds days state rc cert_pub key_pub fingerprint san_report=""
   if [[ ! "$warn" =~ ^(0|[1-9][0-9]{0,3})$ || ! "$critical" =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( critical > warn || warn > 3650 )); then
     echo "Certificate status: INVALID (invalid warning/critical thresholds)"
     return 3
@@ -244,7 +284,13 @@ certificate_report() {
      [[ "$cert_pub" != "$key_pub" ]]; then
     state="INVALID (missing or mismatched private key)"; rc=3
   fi
+  if [[ "${ROLE:-}" == main ]]; then
+    if ! san_report="$(check_certificate_sans "$cert")"; then
+      state="INVALID (configured SANs missing or unreadable)"; rc=3
+    fi
+  fi
   printf 'Certificate status: %s\n' "$state"
+  [[ -z "$san_report" ]] || printf '%s\n' "$san_report"
   printf 'Valid from (UTC): %s\nExpires (UTC): %s\nDays remaining (whole days): %s\n' \
     "$(date -u -d "@$start_epoch" '+%Y-%m-%d %H:%M:%S')" "$(date -u -d "@$end_epoch" '+%Y-%m-%d %H:%M:%S')" "$days"
   openssl x509 -in "$cert" -noout -subject -issuer 2>/dev/null || return 3
@@ -269,7 +315,7 @@ check_fleet() {
     fi
     if actual="$(timeout 35s ssh -n -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$node" \
         "systemctl is-active --quiet nginx && openssl x509 -in '${TARGET_DIR}/fullchain.pem' -noout -fingerprint -sha256" 2>/dev/null)"; then
-      if [[ "$actual" == "$expected" ]]; then
+      if [[ "${actual#*=}" == "${expected#*=}" ]]; then
         printf 'OK: %s (matching certificate, nginx active)\n' "$node"
       else
         printf 'FAIL: %s (certificate differs)\n' "$node"; failed=$((failed+1))
@@ -307,7 +353,7 @@ check_endpoints() {
     fi
     if actual="$(set -o pipefail; timeout 20s openssl s_client -connect "$address" -servername "$sni" \
         -verify_hostname "$sni" -verify_return_error -CApath /etc/ssl/certs -showcerts </dev/null 2>/dev/null |
-        openssl x509 -noout -fingerprint -sha256 2>/dev/null)" && [[ "$actual" == "$expected" ]]; then
+        openssl x509 -noout -fingerprint -sha256 2>/dev/null)" && [[ "${actual#*=}" == "${expected#*=}" ]]; then
       printf 'OK: TLS %s (SNI %s, matching trusted leaf)\n' "$address" "$sni"
     else
       printf 'FAIL: TLS %s (SNI %s, connection, trust, name or fingerprint mismatch)\n' "$address" "$sni"
