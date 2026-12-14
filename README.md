@@ -309,7 +309,7 @@ The thread ID is not the visual position of the topic. To discover it, send a me
 
 ## Certificate health and monitoring
 
-`ssl-renewal status` shows the validity period in UTC, whole days remaining, certificate subject, issuer and SHA-256 fingerprint. The leaf certificate is also checked against its private key.
+`ssl-renewal status` shows the validity period in UTC, whole days remaining, certificate subject, issuer and SHA-256 fingerprint. The leaf certificate is also checked against its private key. On main, the certificate must contain all configured DNS SANs (extra SANs are allowed); missing required names block deployment.
 
 ```bash
 ssl-renewal check          # local certificate and key
