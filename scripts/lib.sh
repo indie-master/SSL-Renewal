@@ -44,9 +44,11 @@ detect_certbot_timer_unit() {
 }
 
 detect_certbot_service_unit() {
-  if systemctl list-unit-files | grep -q '^snap\.certbot\.renew\.service'; then
+  local units
+  units="$(systemctl list-unit-files --no-legend --no-pager)" || return 1
+  if grep -q '^snap\.certbot\.renew\.service[[:space:]]' <<< "$units"; then
     echo "snap.certbot.renew.service"
-  elif systemctl list-unit-files | grep -q '^certbot\.service'; then
+  elif grep -q '^certbot\.service[[:space:]]' <<< "$units"; then
     echo "certbot.service"
   else
     echo ""
@@ -381,7 +383,7 @@ check_health() {
 notify_stateful() (
   local channel="$1" condition="$2" signature="$3" message="$4" force="${5:-0}"
   local dir="${STATE_DIR:-${APP_DIR:-/opt/ssl-renewal}/state}"
-  local previous="" old_hash="" old_time=0 now hash tmp
+  local previous="" old_hash="" old_time=0 now hash state_temp
   [[ "${TELEGRAM_ENABLED:-0}" == 1 ]] || return 0
   [[ "$channel" =~ ^[a-z][a-z-]+$ && "$condition" =~ ^(healthy|unhealthy)$ ]] || return 1
   umask 077
@@ -404,9 +406,9 @@ notify_stateful() (
     return 0
   fi
   notify_tg "$message" plain || return 1
-  tmp="$(mktemp "$dir/.$channel.XXXXXXXX")" || return 1
-  printf '%s %s %s\n' "$condition" "$hash" "$now" > "$tmp" &&
-    mv -fT -- "$tmp" "$dir/$channel.state" || { rm -f -- "$tmp"; return 1; }
+  state_temp="$(mktemp "$dir/.$channel.XXXXXXXX")" || return 1
+  printf '%s %s %s\n' "$condition" "$hash" "$now" > "$state_temp" &&
+    mv -fT -- "$state_temp" "$dir/$channel.state" || { rm -f -- "$state_temp"; return 1; }
 )
 
 monitor_health() {
