@@ -6,6 +6,9 @@
 - Test renewal flow: `ssl-renewal dry-run`
 - Push current certs: `ssl-renewal deploy`
 - Health check: `ssl-renewal doctor`
+- Certificate validity and key check: `ssl-renewal check`
+- Fleet consistency and optional TLS endpoints: `ssl-renewal check --fleet`
+- Independent monitor: `ssl-renewal monitor`, `ssl-renewal monitor-enable`, `ssl-renewal monitor-disable`
 
 ## Add a domain after install
 
@@ -63,19 +66,32 @@ On a specific node:
 
 ## Upgrade process
 
-1. Pull latest repository state.
-2. Re-run installer on main and nodes as needed.
-3. Validate using `doctor`, `status`, and `dry-run`.
+Use a reviewed release or commit and a maintenance window. Do not run the initial installer on an existing installation: it is intended for provisioning.
+
+```bash
+git pull --ff-only
+sudo ./install.sh upgrade
+ssl-renewal status
+ssl-renewal check --fleet   # on main
+ssl-renewal notify-test    # if Telegram is enabled
+```
+
+The runtime-only upgrade makes a private backup under `/opt/ssl-renewal/.upgrade-backup.*` and leaves configuration, credentials, certificates, hooks and timers unchanged. It does not issue a new certificate. Existing nodes which only receive files over SSH do not require a separate installation. Check the existing `CERT_NAME`, `CERT_DIR` and `TARGET_DIR` before issuing.
+
+After verifying Telegram delivery, enable the new monitor explicitly on main. Check its journal and next run. Do not enable unattended monitoring until the fleet and optional endpoint inventory are correct.
 
 ## Rollback
 
 - Keep backup of `/etc/ssl-renewal/config.env` before upgrades.
 - For nginx path patch rollbacks, use backups from:
   - `/root/nginx-ssl-renewal-backup-<timestamp>/`
-- Restore previous scripts in `/opt/ssl-renewal/` from backup or version control.
+- Restore previous scripts in `/opt/ssl-renewal/` from backup or version control during a maintenance window (disable the new monitor first if reverting to a version without it).
+- A failed node activation attempts to restore its previous certificate and key. If recovery is incomplete, inspect the reported private `.ssl-renewal-stage.*` directory before retrying. Do not remove it blindly.
+- Node renewal disable now masks the known Certbot units without deleting renewal definitions, archives or hooks. Review any separately configured cron jobs manually.
 
 ## Uninstall (manual)
 
+0. Disable scheduled monitoring with `ssl-renewal monitor-disable` if enabled; remove its two systemd unit files and run `systemctl daemon-reload` if uninstalling completely.
 1. Remove CLI symlink: `/usr/local/bin/ssl-renewal`
 2. Remove app files: `/opt/ssl-renewal`
 3. Remove config: `/etc/ssl-renewal`
