@@ -10,7 +10,7 @@ mkdir "$tmp/old" "$tmp/new" "$tmp/bin" "$tmp/target"
 
 make_pair() {
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-    -subj "/CN=example.com" -days "$2" -keyout "$1/privkey.pem" -out "$1/fullchain.pem" 2>/dev/null
+    -subj "/CN=example.com" -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.eu.example.com" -days "$2" -keyout "$1/privkey.pem" -out "$1/fullchain.pem" 2>/dev/null
 }
 make_pair "$tmp/old" 60
 make_pair "$tmp/new" 10
@@ -43,7 +43,31 @@ expect_rc 3 certificate_report "$tmp/missing.pem" "$tmp/new/privkey.pem"
 CERT_WARN_DAYS=invalid
 expect_rc 3 certificate_report
 CERT_WARN_DAYS=21
-echo "PASS: expiry thresholds, missing certificate, mismatched key"
+ROLE=main
+PRIMARY_DOMAIN=example.com
+EXTRA_DOMAINS_CSV=""
+REGION_WILDCARDS_CSV=eu
+expect_rc 0 certificate_report
+grep -q 'SAN coverage: OK' "$tmp/result"
+EXTRA_DOMAINS_CSV=example.net
+expect_rc 3 certificate_report
+grep -Fq 'Missing configured SAN: *.example.net' "$tmp/result"
+EXTRA_DOMAINS_CSV=""
+echo "PASS: expiry thresholds, missing certificate, mismatched key, configured SANs"
+
+# Exercise the real command builder without contacting an ACME server.
+certbot() { printf '%s\n' "$@" > "$tmp/certbot-args"; }
+CERT_NAME=legacy.example.net
+CLOUDFLARE_CREDENTIALS="$tmp/cloudflare.ini"
+run_issue
+[[ "$(sed -n '3p' "$tmp/certbot-args")" == legacy.example.net ]]
+grep -Fxq 'example.com' "$tmp/certbot-args"
+grep -Fxq '*.eu.example.com' "$tmp/certbot-args"
+unset CERT_NAME
+run_issue
+[[ "$(sed -n '3p' "$tmp/certbot-args")" == example.com ]]
+unset -f certbot
+echo "PASS: independent certificate lineage and backward-compatible default"
 
 # Run the actual remote transaction locally, with no production Nginx or SSH.
 sed -n "/<<'REMOTE'$/,/^REMOTE$/p" "$ROOT/scripts/deploy-certs.sh" | sed '1d;$d' > "$tmp/transaction.sh"
@@ -136,3 +160,43 @@ grep -Fxq 'parse_mode=HTML' "$TG_ARGS"
 TG_RESPONSE='{"ok":false,"description":"Bad Request: chat not found"}' expect_rc 1 bash "$tmp/telegram.sh" "test"
 grep -q 'chat not found' "$tmp/result"
 echo "PASS: Telegram topic, normal chat, API error and token not in argv"
+
+# Test fleet comparison and monitoring without network or real systemd.
+export TEST_OLD_FP="$old_fp"
+cat > "$tmp/bin/ssh" <<'MOCK'
+#!/usr/bin/env bash
+case "${SSH_RESULT:-match}" in
+  match) printf 'SHA256 Fingerprint=%s\n' "${TEST_OLD_FP#*=}" ;;
+  mismatch) printf 'SHA256 Fingerprint=%s\n' "${TEST_NEW_FP#*=}" ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat > "$tmp/bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+  list-unit-files) echo "certbot.timer enabled" ;;
+  is-active) [[ "${TIMER_ACTIVE:-1}" == 1 ]] ;;
+  is-enabled) echo enabled ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod +x "$tmp/bin/ssh" "$tmp/bin/systemctl"
+ROLE=main
+CERT_DIR="$tmp/old"
+TARGET_DIR="$tmp/target"
+NODES_FILE="$tmp/nodes.txt"
+ENDPOINTS_FILE="$tmp/nonexistent-endpoints"
+printf 'root@node.example.com\n' > "$NODES_FILE"
+expect_rc 0 check_health --fleet
+grep -Fq 'Fleet: 1/1 verified' "$tmp/result"
+grep -Fq 'TLS endpoints: SKIPPED' "$tmp/result"
+SSH_RESULT=mismatch expect_rc 2 check_health --fleet
+grep -Fq 'certificate differs' "$tmp/result"
+SSH_RESULT=unreachable expect_rc 2 check_health --fleet
+TELEGRAM_ENABLED=1
+notify_tg() { printf '%s\n' "$1" > "$tmp/alert"; }
+expect_rc 0 monitor_health
+[[ ! -e "$tmp/alert" ]]
+TIMER_ACTIVE=0 expect_rc 2 monitor_health
+grep -Fq 'Renewal timer: INACTIVE or missing' "$tmp/alert"
+echo "PASS: fleet mismatch, SSH failure and inactive renewal timer alerts"
