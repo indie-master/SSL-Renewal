@@ -7,8 +7,9 @@ echo "Running bash syntax checks..."
 bash -n install.sh
 bash -n bootstrap.sh
 bash -n smoke-test.sh
-bash -n scripts/*.sh
-bash -n scripts/ssl-renewal
+for f in scripts/*.sh scripts/ssl-renewal tests/*.sh; do
+  bash -n "$f"
+done
 
 echo "Running pre-install CLI checks..."
 help_output="$(bash scripts/ssl-renewal help)"
@@ -20,7 +21,7 @@ cloudflare_output="$(bash scripts/ssl-renewal cloudflare-help)"
 
 
 echo "Checking forbidden runtime Telegram URL-encoded newlines..."
-if rg -n '%0A' scripts install.sh bootstrap.sh; then
+if grep -R -n '%0A' scripts install.sh bootstrap.sh; then
   echo "Found forbidden %0A in runtime scripts" >&2
   exit 1
 fi
@@ -50,5 +51,8 @@ if command -v rg >/dev/null 2>&1; then
 else
   echo "WARN: rg not found; skipping sanitization marker scan"
 fi
+
+echo "Running certificate and deployment regression tests..."
+bash tests/certificate-health.sh
 
 echo "Smoke test finished."
