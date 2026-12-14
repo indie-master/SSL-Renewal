@@ -131,7 +131,15 @@ restore_pending() {
     fi
   done
   sync -f "$target" || return 1
-  nginx -t && systemctl reload nginx && systemctl is-active --quiet nginx || return 1
+  nginx -t || return 1
+  # The journal is created only while nginx is active. After an interrupted
+  # rename and reboot, nginx may be stopped because it could not read the pair.
+  if systemctl is-active --quiet nginx; then
+    systemctl reload nginx || return 1
+  else
+    systemctl start nginx || return 1
+  fi
+  systemctl is-active --quiet nginx || return 1
   rm -f -- "$p/pending" || return 1
   sync -f "$target" || return 1
   rm -rf -- "$p" || return 1
@@ -156,6 +164,17 @@ if (( ${#pending[@]} == 1 )); then
     exit 1
   fi
 fi
+# Remove abandoned, unjournaled staging directories only after 24 hours.
+# The transfer phase is bounded to 90 seconds; recent uploads are untouched.
+now="$(date +%s)"
+for p in "$target"/.ssl-renewal-stage.*; do
+  [[ "$p" != "$stage" && ! -e "$p/pending" && ! -L "$p/pending" ]] || continue
+  valid_stage "$p" || continue
+  modified="$(stat -c '%Y' "$p")" || continue
+  if (( now - modified > 86400 )); then
+    rm -rf -- "$p" || { echo "Cannot remove abandoned stage: $p" >&2; exit 1; }
+  fi
+done
 [[ "$action" != recover ]] || exit 0
 
 # Probe before uploading. The transaction repeats the check under its
@@ -217,6 +236,8 @@ if [[ "$action" == reconcile && -f "$target/fullchain.pem" && -f "$target/privke
   fi
 fi
 
+# Never begin an activation against a deliberately stopped service.
+systemctl is-active --quiet nginx || { echo "Nginx is inactive; refusing activation" >&2; exit 1; }
 chmod 644 "$stage/fullchain.pem"
 chmod 600 "$stage/privkey.pem"
 for name in fullchain.pem privkey.pem; do
