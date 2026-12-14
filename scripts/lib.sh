@@ -376,6 +376,39 @@ check_health() {
   return "$rc"
 }
 
+# Record only delivery state and a digest; never write credentials or report
+# contents to the state file. Failed notifications do not advance the state.
+notify_stateful() (
+  local channel="$1" condition="$2" signature="$3" message="$4" force="${5:-0}"
+  local dir="${STATE_DIR:-${APP_DIR:-/opt/ssl-renewal}/state}"
+  local previous="" old_hash="" old_time=0 now hash tmp
+  [[ "${TELEGRAM_ENABLED:-0}" == 1 ]] || return 0
+  [[ "$channel" =~ ^[a-z][a-z-]+$ && "$condition" =~ ^(healthy|unhealthy)$ ]] || return 1
+  umask 077
+  mkdir -p -- "$dir" || return 1
+  [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || return 1
+  chmod 700 "$dir" || return 1
+  exec 8>"$dir/$channel.lock"
+  flock -w 5 8 || return 1
+  if [[ -f "$dir/$channel.state" ]]; then
+    read -r previous old_hash old_time < "$dir/$channel.state" || true
+  fi
+  [[ "$old_time" =~ ^[0-9]{1,12}$ ]] || old_time=0
+  now="$(date +%s)" || return 1
+  hash="$(printf '%s' "$signature" | sha256sum)" || return 1
+  hash="${hash%% *}"
+  if [[ "$condition" == healthy ]]; then
+    [[ "$previous" == unhealthy || "$force" == 1 ]] || return 0
+  elif [[ "$previous" == unhealthy && "$old_hash" == "$hash" ]] &&
+       (( now >= old_time && now - old_time < 21600 )); then
+    return 0
+  fi
+  notify_tg "$message" plain || return 1
+  tmp="$(mktemp "$dir/.$channel.XXXXXXXX")" || return 1
+  printf '%s %s %s\n' "$condition" "$hash" "$now" > "$tmp" &&
+    mv -fT -- "$tmp" "$dir/$channel.state" || { rm -f -- "$tmp"; return 1; }
+)
+
 monitor_health() {
   local report rc=0 timer
   report="$(check_health --fleet)" || rc=$?
@@ -389,14 +422,31 @@ monitor_health() {
   else
     report+=$'\nRenewal timer: active and enabled ('"$timer"')'
   fi
-  printf '%s\n' "$report"
-  if (( rc != 0 )); then
-    if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
-      notify_tg "$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")" plain ||
-        echo "WARNING: Telegram alert failed; see system journal." >&2
-    else
-      echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
+  local renewal_unit renewal_result
+  renewal_unit="$(detect_certbot_service_unit)" || renewal_unit=""
+  if [[ -n "$renewal_unit" ]]; then
+    renewal_result="$(systemctl show -p Result --value "$renewal_unit" 2>/dev/null)" || renewal_result=""
+    if [[ -n "$renewal_result" && "$renewal_result" != success ]]; then
+      report+=$'\nLast renewal service result: '"$renewal_result"
+      (( rc >= 2 )) || rc=2
     fi
+  fi
+  printf '%s\n' "$report"
+  local condition=healthy signature message
+  if (( rc != 0 )); then
+    condition=unhealthy
+    # Remaining days change without changing the incident.
+    signature="$(printf '%s\n' "$report" | sed '/^Days remaining (whole days):/d')"
+    message="$(printf 'SSL Renewal: certificate health alert\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")"
+  else
+    signature=healthy
+    message="$(printf 'SSL Renewal: health restored\nHost: %s\n\n%s' "$(hostname -f 2>/dev/null || hostname)" "${report:0:3000}")"
+  fi
+  if [[ "${TELEGRAM_ENABLED:-0}" == 1 ]]; then
+    notify_stateful monitor "$condition" "$signature" "$message" ||
+      echo "WARNING: Telegram alert or delivery-state update failed; see system journal." >&2
+  elif (( rc != 0 )); then
+    echo "WARNING: Telegram disabled; health alert is available in the system journal." >&2
   fi
   return "$rc"
 }
@@ -428,4 +478,33 @@ RandomizedDelaySec=300
 WantedBy=timers.target
 UNIT
   systemctl daemon-reload && systemctl enable --now ssl-renewal-monitor.timer
+}
+
+enable_reconcile() {
+  [[ $EUID -eq 0 ]] || { echo "Root required." >&2; return 1; }
+  [[ -x /usr/local/bin/ssl-renewal ]] || { echo "Installed CLI not found." >&2; return 1; }
+  cat > /etc/systemd/system/ssl-renewal-reconcile.service <<'UNIT'
+[Unit]
+Description=SSL Renewal certificate reconciliation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ssl-renewal reconcile
+TimeoutStartSec=2h
+UNIT
+  cat > /etc/systemd/system/ssl-renewal-reconcile.timer <<'UNIT'
+[Unit]
+Description=Retry certificate delivery every fifteen minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:00
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload && systemctl enable --now ssl-renewal-reconcile.timer
 }
