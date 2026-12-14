@@ -26,7 +26,7 @@ fi
 
 # Feed the URL via curl config so the bot token is not in curl's argv.
 if ! response="$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TELEGRAM_BOT_TOKEN" |
-  curl --config - "${args[@]}" 2>/dev/null)"; then
+  curl --disable --config - "${args[@]}" 2>/dev/null)"; then
   echo "Telegram: HTTP transport failed" >&2
   exit 1
 fi
