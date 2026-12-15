@@ -1,5 +1,9 @@
 # Cloudflare Token Setup
 
+[Русский](ru/CLOUDFLARE.md) · [Home](../README.md)
+
+Certbot creates temporary TXT records for DNS-01 validation. Wildcards can be issued without opening an HTTP port for ACME validation. Use a scoped API token, not a Global API Key.
+
 ## Where to create token
 
 1. Sign in to Cloudflare.
@@ -52,9 +56,8 @@ chmod 600 /root/.secrets/certbot/cloudflare.ini
 
 ## Validate token
 
-```bash
-ssl-renewal doctor
-ssl-renewal issue
-```
+`ssl-renewal doctor` checks local prerequisites and files, not API authorization. If a certificate already exists, use `ssl-renewal dry-run` to test renewal. For a first certificate, run `ssl-renewal issue` only after preparing the nodes: this is a real issuance request and may trigger deployment.
 
-If `issue` succeeds with DNS challenge, token is valid for every requested zone.
+Check authoritative DNS delegation, zone status, CAA and DNSSEC if validation fails. A longer propagation wait can help delayed TXT records but cannot repair invalid tokens or broken delegation. Existing lineages may retain their own renewal settings. See [troubleshooting](TROUBLESHOOTING.md).
+
+[Plugin documentation](https://certbot-dns-cloudflare.readthedocs.io/) · [Cloudflare token documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
