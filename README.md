@@ -181,8 +181,8 @@ Example health report (illustrative, not a screenshot of a real server):
 ```text
 Certificate status: HEALTHY
 SAN coverage: OK
-Expires (UTC): 2027-03-05 11:26:47
-Days remaining (whole days): 80
+Expires (UTC): 2027-04-01 12:00:00
+Days remaining (whole days): 75
 Fleet: 2/2 verified, 0 failed
 TLS endpoints: 3/3 verified, 0 failed
 ```
@@ -243,6 +243,6 @@ Created and maintained by **[indie-master](https://github.com/indie-master)**. T
 
 Contributions are welcome: [contribution guide](CONTRIBUTING.md) · [changelog](CHANGELOG.md) · [report an issue](https://github.com/indie-master/SSL-Renewal/issues/new).
 
-Licensed under the [MIT License](LICENSE), copyright © 2026 indie-master. Third-party components are separate projects with their own licenses. This project is not affiliated with Let's Encrypt, Cloudflare or Telegram.
+Licensed under the [MIT License](LICENSE), copyright © 2026 indie-master. Third-party components retain their own licenses; see [third-party notices](THIRD_PARTY.md). This project is not affiliated with Let's Encrypt, Cloudflare or Telegram.
 
 <p align="center"><a href="https://github.com/indie-master/SSL-Renewal"><img src="assets/icon.svg" width="54" alt="SSL Renewal"></a><br>Built for operators who want fewer certificate surprises.</p>
