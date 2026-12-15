@@ -11,16 +11,12 @@ REPO_SCRIPTS_DIR="${SCRIPT_DIR}/scripts"
 
 mkdir -p "${APP_DIR}" "${ETC_DIR}" "${APP_DIR}/logs"
 
-banner() {
-  cat <<'BANNER'
-    .---.
-   /     \   SSL Renewal
-   |     |   Certificate Toolkit
-  +-------+
-  |   o   |
-  +-------+
-BANNER
-}
+# Use the same identity as the installed CLI, without importing installer
+# helpers into the installer's shell.
+banner() (
+  source "${REPO_SCRIPTS_DIR}/lib.sh"
+  banner
+)
 
 say() { printf "\n[%s] %s\n" "$(date '+%F %T')" "$*"; }
 warn() { printf "\n[WARN] %s\n" "$*" >&2; }

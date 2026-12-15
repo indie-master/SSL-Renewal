@@ -1,48 +1,32 @@
 # Troubleshooting
 
-## `ssl-renewal doctor` fails on main
+[Русский](ru/TROUBLESHOOTING.md) · [Home](../README.md)
 
-Check:
+Start with ssl-renewal status, ssl-renewal check --fleet and the logs, rather than requesting a new certificate.
 
-- `certbot` installed
-- `dns-cloudflare` plugin installed
-- token file exists and has mode `600`
-- certificate files exist in configured `CERT_DIR`
-- certbot timer exists
+| Symptom | Check |
+| --- | --- |
+| Doctor fails | Certbot, dns-cloudflare, token file, certificate and timer. A missing certificate is expected before first issuance. |
+| Cloudflare auth error | Token value, DNS Edit, Zone Read and every required zone. |
+| DNS-01 NXDOMAIN / SERVFAIL | Authoritative delegation, TXT records, DNSSEC and domain status. Propagation delay cannot fix broken delegation. |
+| SSH unreachable | Routing, port, authorized_keys, trusted known_hosts and BatchMode. Do not bypass strict checking. |
+| nginx -t fails | Configuration error, file/directory permissions, certificate/key consistency. |
+| Pending journal | Preserve the stage and use recover in a maintenance window. Stop if journals are ambiguous. |
+| TLS fingerprint mismatch | SNI, origin address, CDN, selected virtual host, actual activation. |
+| Telegram API error | Token, bot permissions, chat ID, separate thread ID, outbound HTTPS. |
+| TLS check skipped | Check endpoints.txt / ENDPOINTS_FILE. |
+| Timer not working | systemctl list-timers --all, is-enabled and service journal. |
 
-## Cloudflare auth failures
-
-Common causes:
-
-- wrong token value
-- missing token permissions (`DNS Edit`, `Zone Read`)
-- token scoped to wrong zone
-
-## Node deploy failures
-
-Check from main:
+## Useful diagnostics
 
 ```bash
-ssh user@node1.example.com "hostname"
+ssl-renewal check --fleet
+ssl-renewal notify-test
+journalctl -u ssl-renewal-monitor.service -n 50 --no-pager
+journalctl -u ssl-renewal-reconcile.service -n 50 --no-pager
+systemctl list-timers --all
 ```
 
-If SSH fails, fix trust onboarding first.
+On a node under a privileged account, inspect nginx -t and systemctl is-active nginx. After fixing delivery, run reconcile on main. If disk files match but served TLS is stale, inspect Nginx and perform an approved reload of the affected node only. With LOCAL_NGINX_TLS_SNI configured, main can retry its own local activation.
 
-Check node nginx config:
-
-```bash
-ssh user@node1.example.com "nginx -t"
-```
-
-## Nginx reload blocked after deploy
-
-`deploy-certs.sh` intentionally requires `nginx -t` before reload. Fix invalid node config and re-run deploy.
-
-## Deferred token setup not completed
-
-If install skipped token entry, update:
-
-```bash
-nano /root/.secrets/certbot/cloudflare.ini
-ssl-renewal issue
-```
+Before reporting an issue, redact real IPs, domains, credentials, config.env contents and private keys. Never publish bash -x output containing secrets. Include OS, commit, role, command, expected and actual behavior.

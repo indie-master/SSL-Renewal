@@ -1,0 +1,20 @@
+name: Feature request / Предложение
+description: Suggest an improvement
+title: "[Feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and use case / Задача и сценарий
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement / Предлагаемое решение
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Compatibility, security and alternatives / Совместимость, безопасность и альтернативы

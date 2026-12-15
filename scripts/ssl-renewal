@@ -24,6 +24,7 @@ usage() {
 cat <<'USAGE'
 Usage:
   ssl-renewal help
+  ssl-renewal about
   ssl-renewal doctor
   ssl-renewal status
   ssl-renewal check [--fleet]
@@ -155,8 +156,16 @@ EOF2
 cmd="${1:-help}"
 shift || true
 
+# Show the identity for interactive commands without contaminating
+# non-interactive health reports or systemd/automation output.
 case "$cmd" in
-  help|-h|--help) usage ;;
+  help|-h|--help|about|status) ;;
+  *) if [[ -t 1 && -t 2 ]]; then banner >&2; fi ;;
+esac
+
+case "$cmd" in
+  help|-h|--help) banner; usage ;;
+  about) banner ;;
   cloudflare-help) do_cloudflare_help ;;
   doctor) do_doctor ;;
   status) do_status ;;

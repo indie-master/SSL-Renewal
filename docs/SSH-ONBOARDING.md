@@ -1,39 +1,43 @@
-# SSH Onboarding for Node Sync
+# SSH onboarding
 
-## Automatic flow (from installer)
+[Русский](ru/SSH-ONBOARDING.md) · [Home](../README.md)
 
-During `./install.sh main`, the installer can:
+Main uses SSH and SCP to deliver the certificate chain and private key. No persistent node agent is required. The account must be able to write to the protected destination directory and validate/reload Nginx. The current runtime does not provide a restricted sudo wrapper; standard installation uses root or equivalent privileges.
 
-1. Generate `/root/.ssh/id_ed25519` if missing.
-2. Run `ssh-copy-id` to each configured `user@host` node.
+The installer can generate /root/.ssh/id_ed25519 if missing and offer ssh-copy-id. Do not enable password-based root login just to onboard a node.
 
-## If password auth is disabled on node
+## Establish host trust
 
-The installer will:
-
-- report that automatic onboarding failed,
-- print the public key,
-- print exact manual `authorized_keys` steps,
-- continue installation safely.
-
-## Manual flow
-
-### On main
+On the node through a trusted console:
 
 ```bash
-cat /root/.ssh/id_ed25519.pub
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-### On node (as target SSH user)
+Connect from main as root and verify the offered fingerprint independently before accepting it. Investigate changed host keys; never bypass strict host-key checking.
+
+## Install the public key
+
+On main as root, if the key does not exist:
 
 ```bash
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-echo '<PASTE_PUBLIC_KEY_HERE>' >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
+ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519
 ```
 
-### Verify from main
+Unattended timers require non-interactive authentication. Protect the private key and plan for agent availability; the installer generates a key without a passphrase by default. Prefer a dedicated deployment key where possible. If existing access permits:
 
 ```bash
-ssh user@node1.example.com "hostname"
+ssh-copy-id -i /root/.ssh/id_ed25519.pub root@node1.example.com
 ```
+
+Otherwise retrieve only the public key with cat /root/.ssh/id_ed25519.pub and add it to the destination account's authorized_keys using a trusted console. Set the SSH directory to 0700 and authorized_keys to 0600. Never copy the private key.
+
+## Verify
+
+From main under the same root account that runs the timers:
+
+```bash
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes root@node1.example.com 'hostname; nginx -t'
+```
+
+Add the verified destination to /etc/ssl-renewal/nodes.txt. Resolve connectivity, permissions and known_hosts failures before attempting deployment.

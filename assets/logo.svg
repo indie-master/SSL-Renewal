@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="250" viewBox="0 0 960 250" role="img" aria-labelledby="title desc">
+  <title id="title">SSL Renewal Toolkit</title>
+  <desc id="desc">A certificate with a renewal arrow and three connected servers.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#101D30"/><stop offset="1" stop-color="#162E42"/></linearGradient>
+    <linearGradient id="accent" x2="1" y2="1"><stop stop-color="#77F2CD"/><stop offset="1" stop-color="#43B9E6"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="958" height="248" rx="22" fill="url(#background)" stroke="#28465A" stroke-width="2"/>
+  <g transform="translate(40 35)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M92 11a68 68 0 0 1 61 39M153 24v26h-26M31 102a68 68 0 0 1 0-48" stroke="url(#accent)" stroke-width="6"/>
+    <rect x="51" y="39" width="79" height="91" rx="9" stroke="#E8F4FA" stroke-width="3"/>
+    <path d="M68 61h45M68 75h32" stroke="#93B3C5" stroke-width="3"/>
+    <circle cx="91" cy="104" r="13" fill="#70EAC7" stroke="none"/>
+    <path d="m85 104 4 4 8-9" stroke="#102738" stroke-width="3"/>
+    <path d="M91 130v16M32 157v-11h118v11M91 146v11" stroke="#65D9CF" stroke-width="3"/>
+    <g fill="#203B50" stroke="#65D9CF" stroke-width="2">
+      <rect x="13" y="157" width="38" height="20" rx="4"/><rect x="72" y="157" width="38" height="20" rx="4"/><rect x="131" y="157" width="38" height="20" rx="4"/>
+    </g>
+    <path d="M22 167h4m55 0h4m55 0h4" stroke="#E8F4FA" stroke-width="3"/>
+  </g>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+    <text x="255" y="66" fill="#75E9D1" font-size="15" font-weight="600" letter-spacing="3">CERTIFICATE LIFECYCLE AUTOMATION</text>
+    <text x="251" y="126" fill="#F2F7FC" font-size="49" font-weight="700">SSL Renewal Toolkit</text>
+    <text x="255" y="164" fill="#B6CEDD" font-size="21">Renew centrally. Deploy safely. Verify continuously.</text>
+    <text x="255" y="207" fill="#75E9D1" font-size="15" font-family="monospace">indie-master / SSL-Renewal</text>
+  </g>
+</svg>
