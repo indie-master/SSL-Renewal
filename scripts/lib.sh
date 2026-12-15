@@ -376,17 +376,17 @@ activate_local_nginx() {
     echo "FAILED (source certificate changed during deployment)"
     return 1
   fi
+  if ! systemctl is-active --quiet nginx; then
+    echo "FAILED (local Nginx inactive; not starting it)"
+    return 1
+  fi
   if [[ "$mode" == --reconcile ]] &&
      actual="$(tls_leaf_fingerprint "$address" "$sni")" &&
      [[ "${actual#*=}" == "$expected" ]]; then
     echo "VERIFIED (already serving the managed certificate)"
     return 0
   fi
-  if ! systemctl is-active --quiet nginx; then
-    echo "FAILED (local Nginx inactive; not starting it)"
-    return 1
-  fi
-  if ! config="$(nginx -T 2>/dev/null)" ||
+  if ! config="$(timeout 30s nginx -T 2>/dev/null)" ||
      ! awk -v cert="${CERT_DIR}/fullchain.pem" -v key="${CERT_DIR}/privkey.pem" '
        $1 == "ssl_certificate" { sub(/;$/, "", $2); if ($2 == cert) c=1 }
        $1 == "ssl_certificate_key" { sub(/;$/, "", $2); if ($2 == key) k=1 }
