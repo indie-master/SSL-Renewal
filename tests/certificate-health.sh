@@ -368,3 +368,70 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   done < <(sed -n 's/^OnCalendar=//p' "$ROOT/scripts/lib.sh")
   echo "PASS: systemd monitor and reconciliation calendar expressions"
 fi
+
+
+# Verify local TLS activation logic without touching real Nginx or systemd.
+(
+  CERT_DIR="$tmp/old"
+  unset LOCAL_NGINX_TLS_SNI LOCAL_NGINX_TLS_PORT
+  export MOCK_CERT_DIR="$CERT_DIR" MOCK_RELOAD_FILE="$tmp/local-reload"
+  export MOCK_OLD_FP="$old_fp" MOCK_NEW_FP="$new_fp"
+  cat > "$tmp/bin/nginx" <<'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+  -T)
+    if [[ "${MOCK_PATHS:-yes}" == yes ]]; then
+      printf 'ssl_certificate %s/fullchain.pem;\nssl_certificate_key %s/privkey.pem;\n' "$MOCK_CERT_DIR" "$MOCK_CERT_DIR"
+    else
+      echo 'ssl_certificate /unmanaged/fullchain.pem;'
+    fi
+    ;;
+  -t) [[ "${MOCK_TEST:-yes}" == yes ]] ;;
+  *) exit 1 ;;
+esac
+MOCK
+  cat > "$tmp/bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$1" in
+  is-active) [[ "${MOCK_ACTIVE:-yes}" == yes ]] ;;
+  reload)
+    [[ "${MOCK_RELOAD:-yes}" == yes ]] || exit 1
+    touch "$MOCK_RELOAD_FILE"
+    ;;
+  *) exit 1 ;;
+esac
+MOCK
+  chmod +x "$tmp/bin/nginx" "$tmp/bin/systemctl"
+  tls_leaf_fingerprint() {
+    [[ "$1" == 127.0.0.1:443 && "$2" == example.com ]] || return 1
+    if [[ "${MOCK_TLS:-stale}" == current || ( -f "$MOCK_RELOAD_FILE" && "${MOCK_TLS:-stale}" != broken ) ]]; then
+      printf '%s\n' "$MOCK_OLD_FP"
+    else
+      printf '%s\n' "$MOCK_NEW_FP"
+    fi
+  }
+  sleep() { :; }
+  expect_rc 0 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  grep -q '^SKIPPED' "$tmp/result"
+  [[ ! -e "$MOCK_RELOAD_FILE" ]]
+  LOCAL_NGINX_TLS_SNI=example.com
+  MOCK_TLS=current expect_rc 0 activate_local_nginx --reconcile "${old_fp#*=}" "${old_chain%% *}"
+  grep -q '^VERIFIED' "$tmp/result"
+  [[ ! -e "$MOCK_RELOAD_FILE" ]]
+  MOCK_TLS=stale expect_rc 0 activate_local_nginx --reconcile "${old_fp#*=}" "${old_chain%% *}"
+  grep -q '^RELOADED' "$tmp/result"
+  [[ -f "$MOCK_RELOAD_FILE" ]]
+  rm "$MOCK_RELOAD_FILE"
+  MOCK_TLS=current expect_rc 0 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  [[ -f "$MOCK_RELOAD_FILE" ]]
+  rm "$MOCK_RELOAD_FILE"
+  MOCK_ACTIVE=no expect_rc 1 activate_local_nginx --reconcile "${old_fp#*=}" "${old_chain%% *}"
+  MOCK_PATHS=no expect_rc 1 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  MOCK_TEST=no expect_rc 1 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  MOCK_RELOAD=no expect_rc 1 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  expect_rc 1 activate_local_nginx deploy "${old_fp#*=}" "${new_chain%% *}"
+  [[ ! -e "$MOCK_RELOAD_FILE" ]]
+  MOCK_TLS=broken expect_rc 1 activate_local_nginx deploy "${old_fp#*=}" "${old_chain%% *}"
+  grep -q 'TLS verification after reload' "$tmp/result"
+)
+echo "PASS: local Nginx activation, idempotency, stale TLS repair and failure reporting"
