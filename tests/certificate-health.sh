@@ -232,6 +232,35 @@ FAIL_TEST=1 expect_rc 12 bash "$tmp/transaction.sh" "$TEST_TARGET" "" "${new_fp#
 [[ "$(certificate_fingerprint "$TEST_TARGET/fullchain.pem")" == "$new_fp" ]]
 echo "PASS: reconciliation skips matching nodes and refuses unnecessary replacement"
 
+# Exercise the real transport wrapper with OpenSSH command-joining semantics.
+# Direct bash invocation alone cannot detect empty positional arguments lost
+# when the client concatenates its argv into a remote shell command.
+awk '/^remote_transaction\(\) \{/ { emit=1 } /^deploy_node\(\) \{/ { emit=0 } emit' \
+  "$ROOT/scripts/deploy-certs.sh" > "$tmp/remote-wrapper.sh"
+source "$tmp/remote-wrapper.sh"
+cat > "$tmp/bin/ssh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+while [[ "${1:-}" == -o ]]; do shift 2; done
+shift # destination
+exec bash -c "$*"
+MOCK
+chmod +x "$tmp/bin/ssh"
+TARGET_DIR="$TEST_TARGET"
+ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes)
+expect_rc 10 remote_transaction root@node.example.com probe '' "${new_fp#*=}" "${new_chain%% *}"
+expect_rc 11 remote_transaction root@node.example.com probe '' "${old_fp#*=}" "${old_chain%% *}"
+reset_target
+make_stage
+KILL_TEST=1 expect_rc 137 bash "$tmp/transaction.sh" "$TEST_TARGET" "$stage" "${new_fp#*=}"
+expect_rc 0 remote_transaction root@node.example.com recover '' '' ''
+assert_restored
+make_stage
+expect_rc 0 remote_transaction root@node.example.com reconcile "$stage" "${new_fp#*=}" "${new_chain%% *}"
+expect_rc 10 remote_transaction root@node.example.com probe '' "${new_fp#*=}" "${new_chain%% *}"
+echo "PASS: SSH command serialization preserves empty recovery and probe arguments"
+
+
 # Test the real sender against a fake curl, never contact Telegram.
 sed "s|^CONFIG=.*|CONFIG=\"$tmp/telegram.env\"|" "$ROOT/scripts/telegram-notify.sh" > "$tmp/telegram.sh"
 cat > "$tmp/telegram.env" <<'CFG'
