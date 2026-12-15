@@ -1,0 +1,37 @@
+name: Bug report / Ошибка
+description: Report a reproducible problem without secrets
+title: "[Bug]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, private keys, private hostnames or full configuration. / Не публикуйте секреты и реальные адреса.
+  - type: input
+    id: revision
+    attributes:
+      label: Commit or version / Коммит или версия
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, role, Certbot installation method / ОС, роль, способ установки Certbot
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Шаги воспроизведения
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Expected and actual result / Ожидаемый и фактический результат
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted diagnostic output / Обезличенный вывод
+      render: text
