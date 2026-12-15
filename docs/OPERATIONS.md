@@ -1,6 +1,6 @@
 # Operations, Upgrade, Rollback
 
-[Русский](ru/OPERATIONS.md) · [Home](../README.md)
+[Русский](ru/OPERATIONS.md) · [Home](../README.en.md)
 
 ## Normal operations
 
@@ -64,7 +64,9 @@ The CLI command `ssl-renewal disable-node-renew` affects the host where it is in
 Use a reviewed commit and a maintenance window. Back up existing configuration, credentials, certificate archives and runtime. Ensure no renewal, deployment or monitoring service is active. The runtime upgrade does not install dependencies. Do not run the initial installer on an existing installation: it is intended for provisioning.
 
 ```bash
-git pull --ff-only
+git clone --branch main --single-branch https://github.com/indie-master/SSL-Renewal.git SSL-Renewal-update
+cd SSL-Renewal-update
+git rev-parse HEAD
 sudo bash install.sh upgrade
 ssl-renewal status
 ssl-renewal check --fleet   # on main
