@@ -1,6 +1,6 @@
 # Troubleshooting
 
-[Русский](ru/TROUBLESHOOTING.md) · [Home](../README.md)
+[Русский](ru/TROUBLESHOOTING.md) · [Home](../README.en.md)
 
 Start with ssl-renewal status, ssl-renewal check --fleet and the logs, rather than requesting a new certificate.
 
