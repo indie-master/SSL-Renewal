@@ -357,6 +357,19 @@ A durable journal records the original files before the first replacement. If th
 
 The two file replacements are not one atomic filesystem operation, and deployment is not globally atomic across the fleet. Recovery assumes the target filesystem and its durable journal survive. Ambiguous or damaged journals require manual investigation. A successful reload is not a public TLS handshake; configure endpoint checks for that additional assurance.
 
+### Local Nginx activation on main
+
+If main also serves the managed certificate, explicitly set the TLS server name in `/etc/ssl-renewal/config.env`:
+
+```bash
+LOCAL_NGINX_TLS_SNI="app.example.com"
+LOCAL_NGINX_TLS_PORT="443"
+```
+
+The port defaults to 443. Before enabling this option, verify that the local Nginx configuration references `CERT_DIR/fullchain.pem` and `CERT_DIR/privkey.pem`, and that a trusted TLS handshake to the loopback address with the configured SNI serves the managed certificate. An empty SNI keeps the feature disabled.
+
+Normal deployment tests and reloads the active local Nginx, then verifies the trusted TLS leaf fingerprint. Reconciliation skips the local reload if the live leaf already matches, and retries activation if it does not. Local activation failures are reported in the deployment result and Telegram; delivery to other nodes continues. This does not start a stopped local Nginx or modify Certbot's certificate files, lineage or symlinks.
+
 ### Automatic delivery retry
 
 After a controlled deployment test, enable reconciliation explicitly on main:
