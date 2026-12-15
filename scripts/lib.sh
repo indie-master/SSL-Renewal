@@ -10,12 +10,16 @@ load_config() {
 
 banner() {
   cat <<'BANNER'
-    .---.
-   /     \   SSL Renewal
-   |     |   Certificate Toolkit
-  +-------+
-  |   o   |
-  +-------+
+    .-----.
+    | TLS |   SSL Renewal Toolkit
+    | [v] |   Renew / Deploy / Verify
+    '-----'
+       |
+    +--+--+   by indie-master
+   [=][=][=]  MIT License
+
+  https://github.com/indie-master/SSL-Renewal
+
 BANNER
 }
 
