@@ -181,8 +181,8 @@ systemctl list-timers --all | grep -E 'certbot|ssl-renewal'
 ```text
 Certificate status: HEALTHY
 SAN coverage: OK
-Expires (UTC): 2027-03-05 11:26:47
-Days remaining (whole days): 80
+Expires (UTC): 2027-04-01 12:00:00
+Days remaining (whole days): 75
 Fleet: 2/2 verified, 0 failed
 TLS endpoints: 3/3 verified, 0 failed
 ```
@@ -243,6 +243,6 @@ TLS endpoints: 3/3 verified, 0 failed
 
 Приветствуются форки и PR: [правила участия](CONTRIBUTING.md) · [история изменений](CHANGELOG.md) · [сообщить об ошибке](https://github.com/indie-master/SSL-Renewal/issues/new).
 
-Лицензия [MIT](LICENSE), copyright © 2026 indie-master. Сторонние компоненты распространяются на собственных условиях. Проект не является официальным продуктом Let's Encrypt, Cloudflare или Telegram.
+Лицензия [MIT](LICENSE), copyright © 2026 indie-master. Сторонние компоненты распространяются на собственных условиях: [лицензии зависимостей](THIRD_PARTY.md). Проект не является официальным продуктом Let's Encrypt, Cloudflare или Telegram.
 
 <p align="center"><a href="https://github.com/indie-master/SSL-Renewal"><img src="assets/icon.svg" width="54" alt="SSL Renewal"></a><br>Меньше ручной рутины. Больше контроля над сертификатами.</p>
