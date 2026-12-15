@@ -94,6 +94,12 @@ journalctl -u ssl-renewal-reconcile.service -n 50 --no-pager
 
 The scheduler retries delivery every 15 minutes and does not issue certificates. Disable it before planned node maintenance. Both timers and Certbot renewal are independent.
 
+## Main server TLS activation
+
+For a main server that also uses the managed certificate, configure `LOCAL_NGINX_TLS_SNI` and optionally `LOCAL_NGINX_TLS_PORT` (default 443). Verify loopback TLS/SNI and managed Nginx certificate paths before enabling. Use `ssl-renewal reconcile` to check the local activation without reloading an already synchronized service. During a controlled deployment, expect a successful local Nginx reload and a verified trusted TLS fingerprint. Check the full fleet and configured endpoints afterwards.
+
+An empty SNI disables local activation. If the local reload fails, the deployment reports failure even if remote nodes succeed; reconciliation can retry. Certbot retains ownership of its certificate files. A remote node whose disk files match but whose served TLS certificate differs is reported by the endpoint monitor; the remote reconciliation probe does not automatically reload a matching pair in that case.
+
 ## Rollback
 
 - Keep backup of `/etc/ssl-renewal/config.env` before upgrades.
