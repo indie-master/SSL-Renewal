@@ -347,6 +347,71 @@ FLEET_CHECK
   (( failed == 0 )) || return 2
 }
 
+# Verify the actual trusted leaf at an explicit origin/SNI.
+tls_leaf_fingerprint() {
+  local address="$1" sni="$2"
+  (set -o pipefail; timeout 12s openssl s_client -connect "$address" -servername "$sni" \
+    -verify_hostname "$sni" -verify_return_error -CApath /etc/ssl/certs -showcerts </dev/null 2>/dev/null |
+    openssl x509 -noout -fingerprint -sha256 2>/dev/null)
+}
+
+# Opt-in local activation. Certbot owns the live files, so never overwrite
+# its lineage or restore its symlinks here. Retry failed reloads independently.
+activate_local_nginx() {
+  local mode="$1" expected="$2" expected_chain="$3"
+  local sni="${LOCAL_NGINX_TLS_SNI:-}" port="${LOCAL_NGINX_TLS_PORT:-443}"
+  local address actual disk_chain config attempt
+  if [[ -z "$sni" ]]; then
+    echo "SKIPPED (LOCAL_NGINX_TLS_SNI not configured)"
+    return 0
+  fi
+  if [[ ! "$sni" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || ! "$port" =~ ^[0-9]{1,5}$ ]] ||
+     (( 10#$port < 1 || 10#$port > 65535 )); then
+    echo "FAILED (invalid local TLS configuration)"
+    return 1
+  fi
+  address="127.0.0.1:$port"
+  if ! disk_chain="$(sha256sum "${CERT_DIR}/fullchain.pem")" ||
+     [[ "${disk_chain%% *}" != "$expected_chain" ]]; then
+    echo "FAILED (source certificate changed during deployment)"
+    return 1
+  fi
+  if [[ "$mode" == --reconcile ]] &&
+     actual="$(tls_leaf_fingerprint "$address" "$sni")" &&
+     [[ "${actual#*=}" == "$expected" ]]; then
+    echo "VERIFIED (already serving the managed certificate)"
+    return 0
+  fi
+  if ! systemctl is-active --quiet nginx; then
+    echo "FAILED (local Nginx inactive; not starting it)"
+    return 1
+  fi
+  if ! config="$(nginx -T 2>/dev/null)" ||
+     ! awk -v cert="${CERT_DIR}/fullchain.pem" -v key="${CERT_DIR}/privkey.pem" '
+       $1 == "ssl_certificate" { sub(/;$/, "", $2); if ($2 == cert) c=1 }
+       $1 == "ssl_certificate_key" { sub(/;$/, "", $2); if ($2 == key) k=1 }
+       END { exit !(c && k) }' <<< "$config"; then
+    echo "FAILED (managed certificate paths not confirmed in local Nginx)"
+    return 1
+  fi
+  if ! timeout 30s nginx -t >/dev/null 2>&1 ||
+     ! timeout 30s systemctl reload nginx >/dev/null 2>&1; then
+    echo "FAILED (local Nginx configuration test or reload failed)"
+    return 1
+  fi
+  for attempt in 1 2 3 4 5; do
+    if actual="$(tls_leaf_fingerprint "$address" "$sni")" &&
+       [[ "${actual#*=}" == "$expected" ]] &&
+       systemctl is-active --quiet nginx; then
+      echo "RELOADED (trusted local TLS fingerprint verified)"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "FAILED (local TLS verification after reload)"
+  return 1
+}
+
 # Optional direct origin checks. CDN endpoints can legitimately serve a
 # different certificate, so never infer endpoint names from wildcard SANs.
 check_endpoints() {
