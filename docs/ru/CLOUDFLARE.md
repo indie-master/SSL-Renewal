@@ -1,6 +1,6 @@
 # Настройка токена Cloudflare
 
-[English](../CLOUDFLARE.md) · [Главная](../../README.ru.md)
+[English](../CLOUDFLARE.md) · [Главная](../../README.md)
 
 Certbot создаёт временные TXT-записи для проверки DNS-01. Это позволяет выпускать wildcard-сертификаты без открытия HTTP-порта для проверки ACME.
 
