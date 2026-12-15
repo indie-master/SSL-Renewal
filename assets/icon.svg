@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="SSL Renewal">
+  <rect width="192" height="192" rx="32" fill="#14273B"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M96 16a69 69 0 0 1 64 43M160 33v26h-26M32 112a69 69 0 0 1 0-53" stroke="#70EAC7" stroke-width="6"/>
+    <rect x="56" y="44" width="80" height="91" rx="9" stroke="#E8F4FA" stroke-width="3"/>
+    <path d="M73 66h45M73 80h32" stroke="#93B3C5" stroke-width="3"/>
+    <circle cx="96" cy="109" r="13" fill="#70EAC7"/><path d="m90 109 4 4 8-9" stroke="#14273B" stroke-width="3"/>
+    <path d="M96 135v13M36 160v-12h120v12M96 148v12" stroke="#70EAC7" stroke-width="3"/>
+    <g fill="#203B50" stroke="#70EAC7" stroke-width="2"><rect x="18" y="160" width="36" height="19" rx="4"/><rect x="78" y="160" width="36" height="19" rx="4"/><rect x="138" y="160" width="36" height="19" rx="4"/></g>
+  </g>
+</svg>
