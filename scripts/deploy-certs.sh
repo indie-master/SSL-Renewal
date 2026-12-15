@@ -89,7 +89,11 @@ ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 -o S
 
 remote_transaction() {
   local node="$1" action="$2" stage="$3" fp="$4" chain="$5"
-  timeout 180s ssh "${ssh_opts[@]}" "$node" bash -s -- "$TARGET_DIR" "$stage" "$fp" "$action" "$chain" <<'REMOTE'
+  # OpenSSH joins command arguments into a shell command; quote every
+  # positional value so empty arguments survive probe/recover calls.
+  local remote_cmd
+  printf -v remote_cmd "bash -s -- '%s' '%s' '%s' '%s' '%s'" "$TARGET_DIR" "$stage" "$fp" "$action" "$chain"
+  timeout 180s ssh "${ssh_opts[@]}" "$node" "$remote_cmd" <<'REMOTE'
 set -euo pipefail
 umask 077
 target="$1"; stage="$2"; expected="$3"; action="${4:-deploy}"; expected_chain="${5:-}"
