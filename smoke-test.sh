@@ -14,6 +14,12 @@ done
 echo "Running pre-install CLI checks..."
 help_output="$(bash scripts/ssl-renewal help)"
 cloudflare_output="$(bash scripts/ssl-renewal cloudflare-help)"
+about_output="$(bash scripts/ssl-renewal about)"
+[[ "$about_output" == *"SSL Renewal Toolkit"* && "$about_output" == *"by indie-master"* && "$about_output" == *"MIT License"* && "$about_output" == *"https://github.com/indie-master/SSL-Renewal"* ]] || { echo "Project identity missing" >&2; exit 1; }
+[[ "$help_output" == *"$about_output"* ]] || { echo "Help identity differs" >&2; exit 1; }
+installer_banner="$(REPO_SCRIPTS_DIR="$ROOT_DIR/scripts" bash -c 'source <(sed -n "/^banner() (/,/^)/p" install.sh); banner')"
+[[ "$installer_banner" == "$about_output" ]] || { echo "Installer identity differs" >&2; exit 1; }
+echo "PASS: installer, help and about share project identity"
 [[ "$help_output" == *"Usage:"* ]] || { echo "help output validation failed" >&2; exit 1; }
 [[ "$cloudflare_output" == *"Cloudflare API Token quick guide:"* ]] || { echo "cloudflare-help output validation failed" >&2; exit 1; }
 [[ "$help_output" != *"lib.sh not found"* ]] || { echo "help hit lib.sh load error" >&2; exit 1; }
@@ -42,11 +48,14 @@ for f in install.sh smoke-test.sh scripts/*.sh scripts/ssl-renewal bootstrap.sh;
 done
 
 echo "Checking repository sanitization markers..."
-MARKER_REGEX='DEVELOPER_[A-Z_]+|[[:alnum:]._-]+\.ru'
-if grep -R -n -E "$MARKER_REGEX" README.md docs install.sh scripts bootstrap.sh; then
+MARKER_REGEX='DEVELOPER_[A-Z_]+|[[:alnum:]._-]+\.ru([^[:alnum:]._-]|$)'
+if grep -R -n -E "$MARKER_REGEX" README.md README.ru.md docs assets CONTRIBUTING.md SECURITY.md CHANGELOG.md THIRD_PARTY.md install.sh scripts bootstrap.sh; then
   echo "Found disallowed/private markers" >&2
   exit 1
 fi
+
+echo "Checking documentation and brand assets..."
+python3 tests/check-docs.py
 
 echo "Running certificate and deployment regression tests..."
 bash tests/certificate-health.sh
