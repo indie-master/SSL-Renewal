@@ -50,7 +50,7 @@ for path in paths:
         elif url.fragment and dest.suffix == ".md" and unquote(url.fragment) not in anchors(dest):
             errors.append(f"{path.relative_to(ROOT)}: missing heading {target}")
 
-for name in ("logo.svg", "icon.svg"):
+for name in ("logo.svg", "logo.ru.svg", "icon.svg"):
     svg = ROOT / "assets" / name
     tree = ET.parse(svg)
     assert tree.getroot().tag == "{http://www.w3.org/2000/svg}svg"
@@ -63,4 +63,8 @@ for name in ("logo.svg", "icon.svg"):
 
 if errors:
     raise SystemExit("\n".join(errors))
-print(f"PASS: {len(paths)} Markdown files, {links} local links, both static SVG assets")
+print(f"PASS: {len(paths)} Markdown files, {links} local links, all three static SVG assets")
+
+assert 'src="assets/logo.ru.svg"' in (ROOT / "README.md").read_text(encoding="utf-8")
+assert 'src="assets/logo.svg"' in (ROOT / "README.en.md").read_text(encoding="utf-8")
+print("PASS: Russian default homepage and language-specific banners")
