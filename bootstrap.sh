@@ -92,9 +92,9 @@ Next steps:
     ssl-renewal dry-run
 
   Node server:
-    ensure nginx uses /etc/letsencrypt/live/<PRIMARY_DOMAIN>/fullchain.pem
-    and /etc/letsencrypt/live/<PRIMARY_DOMAIN>/privkey.pem, then run:
-    nginx -t && systemctl reload nginx
+    ensure Nginx uses the configured TARGET_DIR/fullchain.pem and
+    TARGET_DIR/privkey.pem. After main has delivered the certificate,
+    validate with nginx -t before reloading Nginx.
 
 Security note:
   Review bootstrap.sh before running remote shell commands:
