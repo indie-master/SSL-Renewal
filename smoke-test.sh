@@ -7,8 +7,9 @@ echo "Running bash syntax checks..."
 bash -n install.sh
 bash -n bootstrap.sh
 bash -n smoke-test.sh
-bash -n scripts/*.sh
-bash -n scripts/ssl-renewal
+for f in scripts/*.sh scripts/ssl-renewal tests/*.sh; do
+  bash -n "$f"
+done
 
 echo "Running pre-install CLI checks..."
 help_output="$(bash scripts/ssl-renewal help)"
@@ -20,7 +21,7 @@ cloudflare_output="$(bash scripts/ssl-renewal cloudflare-help)"
 
 
 echo "Checking forbidden runtime Telegram URL-encoded newlines..."
-if rg -n '%0A' scripts install.sh bootstrap.sh; then
+if grep -R -n '%0A' scripts install.sh bootstrap.sh; then
   echo "Found forbidden %0A in runtime scripts" >&2
   exit 1
 fi
@@ -28,6 +29,12 @@ fi
 echo "Checking multi-domain configuration support..."
 [[ "$(< install.sh)" == *"EXTRA_DOMAINS_CSV"* ]] || { echo "install.sh missing EXTRA_DOMAINS_CSV" >&2; exit 1; }
 [[ "$(< scripts/lib.sh)" == *"EXTRA_DOMAINS_CSV"* ]] || { echo "scripts/lib.sh missing EXTRA_DOMAINS_CSV" >&2; exit 1; }
+[[ "$(< install.sh)" == *"CERT_NAME"* ]] || { echo "install.sh missing CERT_NAME" >&2; exit 1; }
+[[ "$(< scripts/lib.sh)" == *"CERT_NAME"* ]] || { echo "scripts/lib.sh missing CERT_NAME" >&2; exit 1; }
+
+echo "Checking Telegram forum topic support..."
+[[ "$(< install.sh)" == *"TELEGRAM_MESSAGE_THREAD_ID"* ]] || { echo "install.sh missing TELEGRAM_MESSAGE_THREAD_ID" >&2; exit 1; }
+[[ "$(< scripts/telegram-notify.sh)" == *"message_thread_id"* ]] || { echo "telegram-notify.sh missing message_thread_id support" >&2; exit 1; }
 
 echo "Checking executable bits..."
 for f in install.sh smoke-test.sh scripts/*.sh scripts/ssl-renewal bootstrap.sh; do
@@ -36,13 +43,12 @@ done
 
 echo "Checking repository sanitization markers..."
 MARKER_REGEX='DEVELOPER_[A-Z_]+|[[:alnum:]._-]+\.ru'
-if command -v rg >/dev/null 2>&1; then
-  if rg -n "$MARKER_REGEX" README.md docs install.sh scripts bootstrap.sh; then
-    echo "Found disallowed/private markers" >&2
-    exit 1
-  fi
-else
-  echo "WARN: rg not found; skipping sanitization marker scan"
+if grep -R -n -E "$MARKER_REGEX" README.md docs install.sh scripts bootstrap.sh; then
+  echo "Found disallowed/private markers" >&2
+  exit 1
 fi
+
+echo "Running certificate and deployment regression tests..."
+bash tests/certificate-health.sh
 
 echo "Smoke test finished."

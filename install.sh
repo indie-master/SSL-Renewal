@@ -12,16 +12,13 @@ REPO_SCRIPTS_DIR="${SCRIPT_DIR}/scripts"
 mkdir -p "${APP_DIR}" "${ETC_DIR}" "${APP_DIR}/logs"
 
 banner() {
-cat <<'BANNER'
-   _____ _____ _        ____                              _
-  / ____/ ____| |      |  _ \                            | |
- | (___| (___ | |      | |_) |___ _ __   _____      ____| |
-  \___ \\___ \| |      |  _ </ _ \ '_ \ / _ \ \ /\ / / _` |
-  ____) |___) | |____  | |_) |  __/ | | |  __/\ V  V / (_| |
- |_____/_____/|______| |____/ \___|_| |_|\___| \_/\_/ \__,_|
-
- SSL Renewal Toolkit
- Centralized certificate issuance, sync, and optional Telegram alerts
+  cat <<'BANNER'
+    .---.
+   /     \   SSL Renewal
+   |     |   Certificate Toolkit
+  +-------+
+  |   o   |
+  +-------+
 BANNER
 }
 
@@ -53,7 +50,7 @@ ensure_base_packages() {
   if [[ "$pm" == "apt" ]]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y curl openssh-client openssh-server ca-certificates nano grep sed gawk coreutils findutils rsync snapd jq
+    apt-get install -y curl openssh-client openssh-server ca-certificates nano grep sed gawk coreutils findutils rsync snapd jq openssl util-linux
   fi
 }
 
@@ -83,7 +80,7 @@ prompt_default() {
 prompt_secret() {
   local prompt="$1" value
   read -r -s -p "$prompt: " value || true
-  echo
+  echo >&2
   printf '%s' "$value"
 }
 
@@ -97,8 +94,8 @@ prompt_yes_no() {
 
 collect_nodes() {
   local nodes=()
-  echo
-  echo "Enter node list as user@host (blank line to finish)."
+  echo >&2
+  echo "Enter node list as user@host (blank line to finish)." >&2
   while true; do
     local line
     read -r -p "node> " line || true
@@ -248,16 +245,17 @@ configure_cloudflare_credentials() {
 }
 
 write_main_config() {
-  local domain="$1" extra_domains_csv="$2" propagation="$3" target_dir="$4" cf_ini="$5" telegram_enabled="$6" bot_token="$7" chat_id="$8" region_csv="$9"
+  local domain="$1" cert_name="$2" extra_domains_csv="$3" propagation="$4" target_dir="$5" cf_ini="$6" telegram_enabled="$7" bot_token="$8" chat_id="$9" thread_id="${10}" region_csv="${11}"
   mkdir -p "${ETC_DIR}" "${APP_DIR}" "${APP_DIR}/logs"
   cat > "${ETC_DIR}/config.env" <<EOF2
 ROLE="main"
 APP_DIR="${APP_DIR}"
 ETC_DIR="${ETC_DIR}"
 PRIMARY_DOMAIN="${domain}"
+CERT_NAME="${cert_name}"
 EXTRA_DOMAINS_CSV="${extra_domains_csv}"
 TARGET_DIR="${target_dir}"
-CERT_DIR="/etc/letsencrypt/live/${domain}"
+CERT_DIR="/etc/letsencrypt/live/${cert_name}"
 CLOUDFLARE_CREDENTIALS="${cf_ini}"
 DNS_PROPAGATION_SECONDS="${propagation}"
 REGION_WILDCARDS_CSV="${region_csv}"
@@ -266,6 +264,9 @@ LOG_DIR="${APP_DIR}/logs"
 TELEGRAM_ENABLED="${telegram_enabled}"
 TELEGRAM_BOT_TOKEN="${bot_token}"
 TELEGRAM_CHAT_ID="${chat_id}"
+TELEGRAM_MESSAGE_THREAD_ID="${thread_id}"
+CERT_WARN_DAYS="21"
+CERT_CRITICAL_DAYS="7"
 EOF2
   chmod 600 "${ETC_DIR}/config.env"
 }
@@ -318,11 +319,11 @@ trim_csv_value() {
 }
 
 issue_main_certificate() {
-  local domain="$1" extra_domains_csv="$2" propagation="$3" cf_ini="$4" region_csv="$5"
+  local domain="$1" cert_name="$2" extra_domains_csv="$3" propagation="$4" cf_ini="$5" region_csv="$6"
   local -a cmd domains extra_domains regions
   local -A seen_domains=() added_sans=()
   local item region san
-  cmd=(certbot certonly --cert-name "$domain" --dns-cloudflare --dns-cloudflare-credentials "$cf_ini" --dns-cloudflare-propagation-seconds "$propagation")
+  cmd=(certbot certonly --cert-name "$cert_name" --dns-cloudflare --dns-cloudflare-credentials "$cf_ini" --dns-cloudflare-propagation-seconds "$propagation")
   item="$(trim_csv_value "$domain")"
   if [[ -n "$item" ]]; then
     domains+=("$item")
@@ -381,11 +382,12 @@ EOF2
 main_install_flow() {
   ensure_certbot_main
 
-  local domain extra_domains_csv propagation target_dir region_csv cf_ini telegram_enabled="0" bot_token="" chat_id=""
-  domain="$(prompt_default 'Primary domain' 'example.com')"
+  local domain cert_name extra_domains_csv propagation target_dir region_csv cf_ini telegram_enabled="0" bot_token="" chat_id="" thread_id=""
+  domain="$(prompt_default 'Primary domain (first SAN / preferred certificate name)' 'example.com')"
+  cert_name="$(prompt_default 'Certbot certificate name / lineage' "$domain")"
   extra_domains_csv="$(prompt_default 'Extra primary domains, comma-separated, optional' '')"
   propagation="$(prompt_default 'DNS propagation seconds for Cloudflare' '60')"
-  target_dir="$(prompt_default 'Certificate path used on nodes' "/etc/letsencrypt/live/${domain}")"
+  target_dir="$(prompt_default 'Certificate path used on nodes' "/etc/letsencrypt/live/${cert_name}")"
   region_csv="$(prompt_default 'Regional wildcard prefixes (comma-separated, e.g. region1,region2)' 'region1,region2')"
 
   echo
@@ -397,26 +399,16 @@ main_install_flow() {
   mkdir -p /root/.secrets/certbot
   cf_ini="/root/.secrets/certbot/cloudflare.ini"
 
-  if prompt_yes_no "Add Cloudflare API Token now?" "Y"; then
-    cf_token="$(prompt_secret 'Cloudflare API Token')"
-    [[ -n "$cf_token" ]] || die "Cloudflare API Token is required when immediate setup is selected."
-    printf 'dns_cloudflare_api_token = %s\n' "$cf_token" > "$cf_ini"
-    chmod 600 "$cf_ini"
-  else
-    warn "Token skipped for now. Certificate issuance will be skipped until token is set."
-    cat > "$cf_ini" <<'EOF2'
-dns_cloudflare_api_token = PUT_YOUR_TOKEN_HERE
-EOF2
-    chmod 600 "$cf_ini"
-  fi
+  configure_cloudflare_credentials "$cf_ini"
 
   if prompt_yes_no "Enable Telegram notifications?" "N"; then
     telegram_enabled="1"
-    bot_token="$(prompt_default 'Telegram bot token' '')"
+    bot_token="$(prompt_secret 'Telegram bot token')"
     chat_id="$(prompt_default 'Telegram chat ID' '')"
+    thread_id="$(prompt_default 'Telegram message thread ID (optional, for forum topics)' '')"
   fi
 
-  write_main_config "$domain" "$extra_domains_csv" "$propagation" "$target_dir" "$cf_ini" "$telegram_enabled" "$bot_token" "$chat_id" "$region_csv"
+  write_main_config "$domain" "$cert_name" "$extra_domains_csv" "$propagation" "$target_dir" "$cf_ini" "$telegram_enabled" "$bot_token" "$chat_id" "$thread_id" "$region_csv"
   install_runtime_files
 
   collect_nodes > "${ETC_DIR}/nodes.txt"
@@ -444,14 +436,11 @@ Next steps:
      ssl-renewal deploy
 EOF2
   else
-    issue_main_certificate "$domain" "$extra_domains_csv" "$propagation" "$cf_ini" "$region_csv"
+    issue_main_certificate "$domain" "$cert_name" "$extra_domains_csv" "$propagation" "$cf_ini" "$region_csv"
   fi
 
   if [[ -s "${ETC_DIR}/nodes.txt" ]] && prompt_yes_no "Deploy certificates to nodes now?" "Y"; then
-    "${APP_DIR}/deploy-certs.sh" || true
-    if [[ -f "${APP_DIR}/.disable_nodes_after_first_deploy" ]]; then
-      "${APP_DIR}/disable-renew-on-nodes.sh" || true
-    fi
+    "${APP_DIR}/deploy-certs.sh" || warn "Deployment failed; inspect deploy-certs.log before disabling node renewal."
   fi
 
   cat <<'EOF2'
@@ -461,6 +450,8 @@ Recommended next commands:
   ssl-renewal doctor
   ssl-renewal status
   ssl-renewal dry-run
+  ssl-renewal check --fleet
+  ssl-renewal monitor-enable  # optional scheduled health checks
 EOF2
 }
 
@@ -484,10 +475,50 @@ Useful commands:
 EOF2
 }
 
+upgrade_runtime() {
+  [[ -f "${ETC_DIR}/config.env" ]] || die "No existing installation; use main or node."
+  local file backup stage
+  local files=(ssl-renewal lib.sh deploy-certs.sh telegram-notify.sh node-prep.sh node-nginx-patch.sh disable-renew-on-nodes.sh)
+  for file in "${files[@]}"; do
+    bash -n "${REPO_SCRIPTS_DIR}/$file" || die "Syntax check failed: $file"
+  done
+  exec 9>/run/lock/ssl-renewal-deploy.lock
+  flock -n 9 || die "A deployment is running; retry after it finishes."
+  umask 077
+  backup="$(mktemp -d "${APP_DIR}/.upgrade-backup.XXXXXXXX")"
+  stage="$(mktemp -d "${APP_DIR}/.upgrade-stage.XXXXXXXX")"
+  for file in "${files[@]}"; do
+    if [[ -e "${APP_DIR}/$file" ]]; then
+      cp -a -- "${APP_DIR}/$file" "$backup/$file"
+    fi
+    install -m 755 "${REPO_SCRIPTS_DIR}/$file" "$stage/$file"
+  done
+  for file in "${files[@]}"; do
+    if ! mv -fT -- "$stage/$file" "${APP_DIR}/$file"; then
+      warn "Upgrade failed; restoring previous runtime."
+      for file in "${files[@]}"; do
+        if [[ -e "$backup/$file" ]]; then
+          cp -a -- "$backup/$file" "${APP_DIR}/$file" || warn "Restore failed: $file"
+        fi
+      done
+      die "Backup: $backup"
+    fi
+  done
+  rmdir "$stage"
+  say "Runtime updated; backup: $backup"
+  say "Configuration, credentials, certificates, hooks and timers were not changed."
+  echo "Run: ssl-renewal status; ssl-renewal check --fleet (main); ssl-renewal notify-test"
+}
+
 main() {
   require_root
   ensure_scripts_present
   banner
+  if [[ "${1:-}" == upgrade ]]; then
+    upgrade_runtime
+    return
+  fi
+  [[ ! -e "${ETC_DIR}/config.env" ]] || die "Existing installation detected; use ./install.sh upgrade to preserve configuration."
   local pm role
   pm="$(detect_pkg_manager)"
   ensure_base_packages "$pm"
@@ -509,7 +540,7 @@ main() {
   case "$role" in
     main|--role=main) main_install_flow ;;
     node|--role=node) node_install_flow ;;
-    *) die "Usage: ./install.sh [main|node|--role=main|--role=node]" ;;
+    *) die "Usage: ./install.sh [main|node|upgrade|--role=main|--role=node]" ;;
   esac
 }
 

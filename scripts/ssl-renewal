@@ -26,6 +26,10 @@ Usage:
   ssl-renewal help
   ssl-renewal doctor
   ssl-renewal status
+  ssl-renewal check [--fleet]
+  ssl-renewal monitor
+  ssl-renewal monitor-enable
+  ssl-renewal monitor-disable
   ssl-renewal start
   ssl-renewal stop
   ssl-renewal restart
@@ -35,6 +39,10 @@ Usage:
   ssl-renewal issue
   ssl-renewal dry-run
   ssl-renewal deploy
+  ssl-renewal reconcile
+  ssl-renewal recover
+  ssl-renewal reconcile-enable
+  ssl-renewal reconcile-disable
   ssl-renewal notify-test
   ssl-renewal edit-config
   ssl-renewal paths
@@ -54,19 +62,15 @@ do_status() {
   echo "ROLE: ${ROLE}"
   show_paths
   echo
-  if [[ -f "${CERT_DIR}/fullchain.pem" ]]; then
-    echo "--- Certificate ---"
-    openssl x509 -in "${CERT_DIR}/fullchain.pem" -noout -subject -issuer -dates || true
-  else
-    echo "Certificate not found yet: ${CERT_DIR}/fullchain.pem"
-  fi
+  echo "--- Certificate ---"
+  certificate_report || true
   echo
   echo "--- Nginx ---"
   systemctl is-active nginx 2>/dev/null || true
   nginx -t 2>/dev/null || true
   echo
   echo "--- Certbot timers ---"
-  systemctl list-timers | grep certbot || true
+  systemctl list-timers --all | grep -E "certbot|ssl-renewal-(monitor|reconcile)" || true
 }
 
 do_start() { ensure_config_loaded; require_role_main; local timer; timer="$(detect_certbot_timer_unit)"; [[ -n "$timer" ]] || { echo "Certbot timer not found." >&2; exit 1; }; systemctl start "$timer"; systemctl status "$timer" --no-pager || true; }
@@ -92,14 +96,22 @@ do_dry_run() { ensure_config_loaded; require_role_main; certbot renew --dry-run;
 do_deploy() { ensure_config_loaded; require_role_main; /opt/ssl-renewal/deploy-certs.sh; }
 do_notify_test() {
   ensure_config_loaded
-  notify_tg "$(cat <<EOF2
-✅ <b>SSL Renewal</b>
+  [[ "${TELEGRAM_ENABLED:-0}" == 1 ]] || { echo "Telegram notifications are disabled." >&2; return 1; }
+  if notify_tg "$(printf 'SSL Renewal\nHost: %s\nMessage: test notification' "$(hostname -f 2>/dev/null || hostname)")" plain; then
+    echo "Notification sent successfully"
+  else
+    echo "Notification FAILED" >&2
+    return 1
+  fi
+}
 
-🖥 Host: <code>$(hostname -f 2>/dev/null || hostname)</code>
-💬 Message: test notification
-EOF2
-)"
-  echo "Notification requested"
+do_check() {
+  ensure_config_loaded
+  if (( $# > 1 )) || [[ -n "${1:-}" && "$1" != --fleet ]]; then
+    echo "Usage: ssl-renewal check [--fleet]" >&2
+    return 3
+  fi
+  check_health "$@"
 }
 
 do_doctor() {
@@ -148,6 +160,10 @@ case "$cmd" in
   cloudflare-help) do_cloudflare_help ;;
   doctor) do_doctor ;;
   status) do_status ;;
+  check) do_check "$@" ;;
+  monitor) ensure_config_loaded; require_role_main; monitor_health ;;
+  monitor-enable) ensure_config_loaded; require_role_main; enable_monitor ;;
+  monitor-disable) ensure_config_loaded; require_role_main; systemctl disable --now ssl-renewal-monitor.timer ;;
   start) do_start ;;
   stop) do_stop ;;
   restart) do_restart ;;
@@ -157,6 +173,10 @@ case "$cmd" in
   issue) do_issue ;;
   dry-run) do_dry_run ;;
   deploy) do_deploy ;;
+  reconcile) ensure_config_loaded; require_role_main; "${APP_DIR}/deploy-certs.sh" --reconcile ;;
+  recover) ensure_config_loaded; require_role_main; "${APP_DIR}/deploy-certs.sh" --recover ;;
+  reconcile-enable) ensure_config_loaded; require_role_main; enable_reconcile ;;
+  reconcile-disable) ensure_config_loaded; require_role_main; systemctl disable --now ssl-renewal-reconcile.timer ;;
   notify-test) do_notify_test ;;
   edit-config) do_edit_config ;;
   paths) ensure_config_loaded; show_paths ;;
