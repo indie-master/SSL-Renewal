@@ -1,6 +1,6 @@
 # Configuration & CLI reference
 
-[Русский](ru/CONFIGURATION.md) · [Home](../README.md)
+[Русский](ru/CONFIGURATION.md) · [Home](../README.en.md)
 
 Configuration is sourced as Bash code from /etc/ssl-renewal/config.env. It must be root-owned and private (0600). Never accept an untrusted file, paste credentials in an issue, or evaluate configuration from an external service. Edit with ssl-renewal edit-config; keep a protected backup. Do not replace the complete file with this reference.
 
