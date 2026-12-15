@@ -301,6 +301,12 @@ deploy_node() {
 }
 
 log "=== DEPLOY START on $(hostname -f 2>/dev/null || hostname) ==="
+local_rc=0
+local_status="SKIPPED (recovery only)"
+if [[ "$mode" != --recover ]]; then
+  local_status="$(activate_local_nginx "$mode" "$fingerprint" "$chain_hash")" || local_rc=$?
+fi
+log "Local Nginx: $local_status"
 while IFS= read -r NODE || [[ -n "$NODE" ]]; do
   NODE="$(trim_csv_value "$NODE")"
   [[ -z "$NODE" || "$NODE" == \#* ]] && continue
@@ -342,24 +348,25 @@ if [[ "$mode" == deploy && ${#FAIL_NODES[@]} -eq 0 && -f "${APP_DIR}/.disable_no
 fi
 
 result="SUCCESS"
-(( ${#FAIL_NODES[@]} == 0 )) || result="PARTIAL FAILURE"
+(( ${#FAIL_NODES[@]} == 0 && local_rc == 0 )) || result="PARTIAL FAILURE"
 details="$(printf 'SSL Renewal %s: %s\nHost: %s\nNodes completed: %s\nAlready synchronized: %s\nNodes failed: %s\n\n%s' \
   "${mode#--}" "$result" "$(hostname -f 2>/dev/null || hostname)" "${#OK_NODES[@]}" "${#SKIP_NODES[@]}" "${#FAIL_NODES[@]}" "$cert_details")"
+details+=$'\n\nLocal Nginx: '"$local_status"
 if (( ${#FAIL_NODES[@]} > 0 )); then
   printf -v failed_list '%s\n' "${FAIL_NODES[@]}"
   details+=$'\n\nFailed nodes:\n'"$failed_list"
 fi
 if [[ "$mode" == --reconcile ]]; then
-  if (( ${#FAIL_NODES[@]} > 0 )); then
-    signature="$(printf '%s\n' "$fingerprint" "${FAIL_NODES[@]}")"
+  if (( ${#FAIL_NODES[@]} > 0 || local_rc != 0 )); then
+    signature="$(printf '%s\n' "$fingerprint" "$local_status" "${FAIL_NODES[@]}")"
     notify_stateful reconcile unhealthy "$signature" "${details:0:3500}" || log "WARNING: Telegram notification failed"
   else
     force=0
-    (( ${#OK_NODES[@]} == 0 )) || force=1
+    if (( ${#OK_NODES[@]} > 0 )) || [[ "$local_status" == RELOADED* ]]; then force=1; fi
     notify_stateful reconcile healthy "$fingerprint" "${details:0:3500}" "$force" || log "WARNING: Telegram notification failed"
   fi
 else
   notify "${details:0:3500}"
 fi
 log "=== DEPLOY END: ${result} ==="
-(( ${#FAIL_NODES[@]} == 0 ))
+(( ${#FAIL_NODES[@]} == 0 && local_rc == 0 ))
