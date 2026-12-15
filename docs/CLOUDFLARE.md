@@ -1,6 +1,6 @@
 # Cloudflare Token Setup
 
-[Русский](ru/CLOUDFLARE.md) · [Home](../README.md)
+[Русский](ru/CLOUDFLARE.md) · [Home](../README.en.md)
 
 Certbot creates temporary TXT records for DNS-01 validation. Wildcards can be issued without opening an HTTP port for ACME validation. Use a scoped API token, not a Global API Key.
 

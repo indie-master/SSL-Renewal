@@ -1,2 +1,10 @@
 /tmp/
 *.log
+
+# Local source archives and sensitive runtime files
+/ssl-renewal-*.zip
+*.pem
+*.key
+*.env
+cloudflare.ini
+__pycache__/

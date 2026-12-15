@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="SSL Renewal Toolkit" width="850">
+  <img src="assets/logo.ru.svg" alt="SSL Renewal Toolkit" width="850">
 </p>
 <p align="center">
   <a href="https://github.com/indie-master/SSL-Renewal/actions/workflows/ssl-renewal-checks.yml"><img src="https://github.com/indie-master/SSL-Renewal/actions/workflows/ssl-renewal-checks.yml/badge.svg?branch=main" alt="CI"></a>
@@ -9,50 +9,50 @@
   <a href="https://github.com/indie-master/SSL-Renewal/stargazers"><img src="https://img.shields.io/github/stars/indie-master/SSL-Renewal?style=flat" alt="GitHub stars"></a>
 </p>
 <p align="center">
-  <strong>English</strong> · <a href="README.ru.md">Русский</a>
-  · <a href="https://github.com/indie-master/SSL-Renewal/issues">Issues</a>
-  · <a href="https://github.com/indie-master/SSL-Renewal/fork">Fork</a>
+  <strong>Русский</strong> · <a href="README.en.md">English</a>
+  · <a href="https://github.com/indie-master/SSL-Renewal/issues">Обсуждения и ошибки</a>
+  · <a href="https://github.com/indie-master/SSL-Renewal/fork">Форк</a>
 </p>
 
 # SSL Renewal Toolkit
 
-**One certificate authority workflow. One main server. A fleet of Nginx nodes.**
+**Один центр выпуска сертификатов. Один управляющий сервер. Несколько серверов Nginx.**
 
-SSL Renewal is a lightweight, self-hosted Bash toolkit for issuing, renewing and distributing TLS certificates. Certbot handles ACME issuance through Cloudflare DNS-01; SSL Renewal handles the operational work around it: delivery, activation, monitoring and recovery.
+SSL Renewal — компактный инструмент на Bash для автоматизации жизненного цикла TLS-сертификатов. Certbot выпускает и продлевает сертификат через Cloudflare DNS-01, а SSL Renewal отвечает за доставку, активацию, контроль состояния и восстановление после сбоев.
 
-It is designed for administrators who share a managed certificate across several trusted servers and prefer a small, inspectable tool over another control panel or database.
+Проект предназначен для администраторов, использующих один управляемый сертификат на нескольких доверенных серверах. Без отдельной панели управления, базы данных и постоянно работающего агента на каждой ноде.
 
-[Quick start](#quick-start) · [Configuration](#configuration) · [Monitoring](#monitoring-and-reconciliation) · [Documentation](#documentation) · [Contributing](#contributing-and-license)
+[Быстрый старт](#быстрый-старт) · [Настройки](#настройки) · [Обновление](#обновление-до-актуальной-версии) · [Мониторинг](#мониторинг-и-синхронизация) · [Документация](#документация) · [Разработка](#разработка-и-лицензия)
 
-## Why SSL Renewal?
+## Возможности
 
-| Capability | What it means in practice |
+| Возможность | Практическая польза |
 | --- | --- |
-| Centralized renewal | One main server holds the Cloudflare token and runs Certbot. |
-| Multi-domain and wildcard SANs | Request base domains, wildcards and optional regional wildcards in one certificate. |
-| Stable certificate lineage | Keep existing certificate paths even when the primary DNS name changes. |
-| Guarded deployment | Check certificate/key/SANs, transfer to private staging, test and reload Nginx, roll back on activation errors. |
-| Recoverable transactions | Retain a durable journal and backups for interrupted remote activation. |
-| Delivery reconciliation | Retry unsynchronized nodes without new ACME requests; skip matching healthy nodes. |
-| Real TLS monitoring | Check expiration, key/chain consistency, renewal service state and explicitly configured origin TLS endpoints. |
-| Telegram | Receive deployment summaries, expiry warnings, incident and recovery notifications, including forum topics. |
-| In-place upgrade | Back up runtime files without replacing configuration, credentials or certificate files. |
+| Централизованное продление | Токен Cloudflare и Certbot находятся на main-сервере. |
+| Несколько доменов и wildcard SAN | Базовые домены, wildcard и дополнительные региональные маски в одном сертификате. |
+| Стабильный lineage | Сохранение путей Certbot при изменении основного имени. |
+| Безопасная доставка | Проверка сертификата, ключа и SAN, закрытый временный каталог, проверка и reload Nginx, откат при ошибке активации. |
+| Восстановление транзакций | Журнал и резервные копии для восстановления прерванной установки. |
+| Повторная синхронизация | Доставка только на нуждающиеся ноды без нового ACME-запроса. |
+| Контроль реального TLS | Срок действия, цепочка и ключ, состояние продления, проверка настроенных TLS/SNI-точек. |
+| Telegram | Итоги деплоя, предупреждения, сообщения о сбоях и восстановлении, поддержка топиков. |
+| Обновление на месте | Резервирование программы без перезаписи настроек, токенов и сертификатов. |
 
-## How it works
+## Архитектура
 
 ```mermaid
 flowchart TD
     DNS["Cloudflare DNS-01"] <--> CB["Certbot / Let's Encrypt"]
-    subgraph MAIN["Main server"]
-      CB --> HOOK["Deploy hook"]
-      HOOK --> DEP["Validate and snapshot"]
-      RETRY["Reconcile · 15 min"] --> DEP
-      MON["Monitor · 6 h"]
-      DEP --> LOCAL["Optional local Nginx"]
+    subgraph MAIN["Управляющий сервер · main"]
+      CB --> HOOK["Хук продления"]
+      HOOK --> DEP["Проверка и снимок"]
+      RETRY["Синхронизация · 15 мин"] --> DEP
+      MON["Мониторинг · 6 ч"]
+      DEP --> LOCAL["Локальный Nginx · опционально"]
     end
-    DEP -->|SSH / SCP| N1["Node A · Nginx"]
-    DEP -->|SSH / SCP| N2["Node B · Nginx"]
-    DEP -->|SSH / SCP| NN["Node N · Nginx"]
+    DEP -->|SSH / SCP| N1["Нода A · Nginx"]
+    DEP -->|SSH / SCP| N2["Нода B · Nginx"]
+    DEP -->|SSH / SCP| NN["Нода N · Nginx"]
     MON -->|SSH + TLS/SNI| N1
     MON -->|SSH + TLS/SNI| N2
     MON -->|SSH + TLS/SNI| NN
@@ -61,41 +61,41 @@ flowchart TD
     DEP --> TG
 ```
 
-The main server is the only renewal authority for the managed certificate. Nodes receive its certificate chain **and private key**, so all nodes must belong to the same trusted security boundary. The monitor is read-only with respect to certificates and Nginx; reconciliation can change remote files and reload services. Both additional timers are opt-in.
+Main единолично продлевает управляемый сертификат. Ноды получают цепочку **и приватный ключ**, поэтому все серверы должны находиться в одном доверенном контуре. Мониторинг не изменяет сертификаты и не перезапускает Nginx; синхронизация может изменять файлы и выполнять reload. Два дополнительных таймера включаются явно.
 
-## Requirements
+## Требования
 
-| Component | Requirement |
+| Компонент | Требование |
 | --- | --- |
-| Operating system | apt-based Linux with systemd; automated tests on Ubuntu 22.04 and 24.04 LTS |
-| Main | Root privileges, Certbot with Cloudflare DNS plugin, outbound HTTPS, SSH access to nodes |
-| Nodes | Running Nginx managed by systemd, Bash, OpenSSL, OpenSSH and GNU core utilities; privileged SSH account |
-| DNS | Cloudflare DNS API access to every requested zone |
-| Optional | Telegram bot and chat/topic; direct TLS endpoint inventory |
+| ОС | Linux с apt и systemd; CI на Ubuntu 22.04 и 24.04 LTS |
+| Main | Root, Certbot с плагином Cloudflare, исходящий HTTPS и SSH до нод |
+| Ноды | Работающий Nginx под systemd, Bash, OpenSSL, OpenSSH, GNU-утилиты, привилегированный SSH-доступ |
+| DNS | Доступ через API Cloudflare ко всем нужным зонам |
+| Опционально | Telegram-бот, чат/топик, перечень прямых TLS-точек |
 
-Debian is an intended apt-based target, but does not currently have a dedicated CI matrix. Snapd must be supported for the installer's Certbot setup. Containers without a working systemd/snap environment and other DNS providers are outside the tested setup.
+Debian предусмотрен как apt-система, но отдельной матрицы CI для него пока нет. Для установки Certbot требуется работающий snapd. Контейнеры без systemd/snap и другие DNS-провайдеры не входят в проверенную конфигурацию.
 
-## Quick start
+## Быстрый старт
 
 > [!IMPORTANT]
-> Use a dedicated test host or maintenance window. The installer provisions packages, may enable renewal, may issue a real certificate, and offers actions that affect Nginx and node renewal. Read the script and [installation guide](docs/INSTALLATION.md) first. Do not use the initial installer to upgrade an existing installation.
+> Первичная установка меняет пакеты и службы, может выпускать реальный сертификат и предлагает операции с Nginx и продлением на нодах. Изучи [руководство по установке](docs/ru/INSTALLATION.md). Для существующей установки используй режим upgrade.
 
-### 1. Prepare the main server
+### 1. Main-сервер
 
 ```bash
 git clone https://github.com/indie-master/SSL-Renewal.git
 cd SSL-Renewal
-# Review the code and select a reviewed commit if pinning the installation.
+# Изучи код и при необходимости выбери проверенный коммит.
 sudo bash install.sh main
 ```
 
-The installer asks for the first DNS name, Certbot lineage, optional extra zones, regional wildcards, certificate path on nodes, Cloudflare credentials, SSH destinations and optional Telegram settings. It may offer issuance and deployment. Use only DNS zones you control.
+Установщик запросит основной домен, имя lineage Certbot, дополнительные зоны, региональные wildcard, путь на нодах, токен Cloudflare, SSH-адреса и опциональные настройки Telegram. Может предложить выпуск и деплой сертификата.
 
-Cloudflare token permissions: **Zone → DNS → Edit** and **Zone → Zone → Read**, scoped to the required zones. See [token setup](docs/CLOUDFLARE.md).
+Токен Cloudflare: **Zone → DNS → Edit** и **Zone → Zone → Read** только для нужных зон. Подробно: [настройка токена](docs/ru/CLOUDFLARE.md).
 
-### 2. Prepare each node
+### 2. Ноды
 
-On a node that needs the local CLI:
+Если на ноде нужен локальный CLI:
 
 ```bash
 git clone https://github.com/indie-master/SSL-Renewal.git
@@ -103,28 +103,28 @@ cd SSL-Renewal
 sudo bash install.sh node
 ```
 
-Use the same target path as on main. The node installer disables known local Certbot units; do not use it on a server that must independently renew unrelated certificates. Existing Nginx nodes may instead be prepared manually: install prerequisites, establish trusted SSH, create the destination directory and plan the Nginx configuration. No persistent SSL Renewal agent is required for delivery.
+Укажи тот же целевой путь, что на main. Установщик ноды отключает известные службы продления Certbot: не применяй его на сервере, который должен самостоятельно продлевать другие сертификаты. Уже работающие Nginx-ноды можно подготовить вручную: зависимости, SSH, каталог назначения и конфигурация Nginx. Для доставки постоянный агент не требуется.
 
-### 3. Verify, then deploy
+### 3. Проверка и доставка
 
-Run as root on main after completing SSH and DNS setup:
+На main под root после настройки DNS и SSH:
 
 ```bash
 ssl-renewal paths
 ssl-renewal status
 ssl-renewal doctor
-# Only if the required certificate does not exist or its SAN set must change:
+# Только если сертификат отсутствует или требуется изменить состав SAN:
 ssl-renewal issue
 ssl-renewal dry-run
 ssl-renewal deploy
 ssl-renewal check --fleet
 ```
 
-The doctor expects an existing certificate; a missing certificate is normal before first issuance. `issue` makes a real Certbot request and can trigger the deploy hook. Inspect its result before repeating deployment. Prepare Nginx before a deployment, and avoid reloading it against files that have not yet been delivered.
+До первого выпуска doctor может сообщить об отсутствии сертификата, это ожидаемо. Команда `issue` выполняет реальный запрос Certbot и может запустить хук доставки. Проверь его результат перед повторным деплоем. Не выполняй reload Nginx до появления необходимых файлов.
 
-### Alternative bootstrap
+### Альтернативная установка через bootstrap
 
-Download the helper, review it, then execute it from an interactive terminal:
+Скачай помощник, проверь его содержимое и запусти из интерактивного терминала:
 
 ```bash
 curl -fsSLo ssl-renewal-bootstrap.sh \
@@ -133,11 +133,11 @@ less ssl-renewal-bootstrap.sh
 sudo bash ssl-renewal-bootstrap.sh https://github.com/indie-master/SSL-Renewal.git main
 ```
 
-Use `node` as the last argument for the node role. The helper clones the default branch and is not a pinned release installer. Prefer clone + reviewed commit for repeatable deployments.
+Для ноды последний аргумент — `node`. Bootstrap клонирует ветку по умолчанию, а не фиксированный релиз. Для воспроизводимой установки лучше использовать clone и проверенный коммит.
 
-## Configuration
+## Настройки
 
-The root-owned configuration is `/etc/ssl-renewal/config.env`. Example settings, not a complete replacement for the installer-generated file:
+Конфигурация хранится в `/etc/ssl-renewal/config.env` и должна принадлежать root. Пример ключевых параметров (не полная замена файла установщика):
 
 ```bash
 PRIMARY_DOMAIN="example.com"
@@ -151,20 +151,20 @@ CERT_WARN_DAYS="21"
 CERT_CRITICAL_DAYS="7"
 ```
 
-Here, each base domain receives its own base SAN, direct wildcard and `*.eu.<domain>` / `*.us.<domain>` SANs. A wildcard covers one DNS label, not every nested name. `CERT_NAME` is the Certbot lineage, not a guarantee of the certificate subject CN. Preserve it and the existing paths when migrating.
+Каждая базовая зона получает SAN для самого домена, прямого wildcard и масок вида `*.eu.<domain>` / `*.us.<domain>`. Wildcard покрывает один уровень имени. `CERT_NAME` определяет lineage Certbot, а не гарантированное значение CN в сертификате. При миграции сохраняй lineage и действующие пути.
 
-The node inventory is `/etc/ssl-renewal/nodes.txt`:
+Список серверов: `/etc/ssl-renewal/nodes.txt`.
 
 ```text
 root@node1.example.com
 root@node2.example.net
 ```
 
-See [all configuration settings](docs/CONFIGURATION.md), including Telegram, local Nginx activation and origin TLS inventory.
+Все параметры, Telegram, локальная активация Nginx и TLS-точки подробно описаны в [справочнике конфигурации](docs/ru/CONFIGURATION.md).
 
-## Monitoring and reconciliation
+## Мониторинг и синхронизация
 
-After a controlled deployment and verified Telegram delivery:
+После успешного контрольного деплоя и проверки Telegram:
 
 ```bash
 ssl-renewal monitor
@@ -174,9 +174,9 @@ ssl-renewal reconcile-enable
 systemctl list-timers --all | grep -E 'certbot|ssl-renewal'
 ```
 
-The monitor checks every six hours; reconciliation is scheduled every 15 minutes. Persistent systemd timers can run after missed schedules, with a randomized delay. Neither mechanism requests a new certificate.
+Мониторинг запускается каждые шесть часов, синхронизация — каждые 15 минут. Таймеры systemd учитывают пропущенные запуски и случайную задержку. Ни один из этих механизмов не выпускает новый сертификат.
 
-Example health report (illustrative, not a screenshot of a real server):
+Пример отчёта (демонстрационные данные):
 
 ```text
 Certificate status: HEALTHY
@@ -187,62 +187,77 @@ Fleet: 2/2 verified, 0 failed
 TLS endpoints: 3/3 verified, 0 failed
 ```
 
-Configure `endpoints.txt` to verify the certificate actually served, not just files on disk. A matching remote disk pair does not guarantee a successful TLS activation; if the served leaf remains stale, the monitor alerts but reconciliation currently does not force a reload of that matching remote pair.
+Настрой `endpoints.txt`, чтобы проверять сертификат, реально отдаваемый клиентам. Если файлы на удалённой ноде актуальны, а TLS продолжает отдавать старый сертификат, мониторинг обнаружит проблему. Автоматический принудительный reload такой удалённой ноды пока не реализован.
 
-## Daily operations
+## Повседневные операции
 
-| Command | Purpose |
+| Команда | Назначение |
 | --- | --- |
-| `ssl-renewal status` | Local status and validity dates |
-| `ssl-renewal check --fleet` | Main, remote files and configured TLS endpoints |
-| `ssl-renewal notify-test` | Confirm Telegram API delivery |
-| `ssl-renewal dry-run` | Test Certbot renewal using its dry-run workflow |
-| `ssl-renewal reconcile` | Recover pending work and retry needed delivery |
-| `ssl-renewal deploy` | Force delivery of the current certificate and reload |
-| `ssl-renewal recover` | Restore interrupted remote transactions |
-| `ssl-renewal help` | Complete command list |
+| `ssl-renewal status` | Статус и срок действия |
+| `ssl-renewal check --fleet` | Проверка main, нод и настроенных TLS-точек |
+| `ssl-renewal notify-test` | Проверка доставки Telegram |
+| `ssl-renewal dry-run` | Тест продления Certbot |
+| `ssl-renewal reconcile` | Восстановление и доставка там, где нужна |
+| `ssl-renewal deploy` | Принудительная доставка действующего сертификата и reload |
+| `ssl-renewal recover` | Восстановление прерванных транзакций |
+| `ssl-renewal help` | Полный список команд |
 
-To update an existing installation, use a reviewed checkout and `sudo bash install.sh upgrade`, **not** `install.sh main`. Read [upgrade and rollback](docs/OPERATIONS.md) before upgrading.
+Обновление существующей установки: проверенный checkout и `sudo bash install.sh upgrade`, **не** `install.sh main`. См. [эксплуатацию и откат](docs/ru/OPERATIONS.md).
 
-## Technology
+## Обновление до актуальной версии
 
-| Technology | Role |
+Уже установлен SSL Renewal? Не запускай первичную установку повторно. В окне обслуживания, после проверки отсутствия активных операций, используй чистую копию ветки main:
+
+```bash
+git clone --branch main --single-branch https://github.com/indie-master/SSL-Renewal.git SSL-Renewal-update
+cd SSL-Renewal-update
+git rev-parse HEAD
+sudo bash install.sh upgrade
+sudo ssl-renewal about
+sudo ssl-renewal check --fleet  # на main
+```
+
+Команда upgrade сохраняет настройки, ключи, сертификаты и таймеры. Не требуется перевыпуск, деплой или reload Nginx. На нодах, где локальный CLI не установлен, обновлять нечего. Подробный порядок подготовки, проверки и отката описан в [руководстве по обновлению](docs/ru/OPERATIONS.md#обновление-программы).
+
+## Технологии
+
+| Технология | Назначение |
 | --- | --- |
-| [GNU Bash](https://www.gnu.org/software/bash/) + coreutils / util-linux | Installer, CLI, locks, staging and recovery |
-| [Certbot](https://certbot.eff.org/) / [Let's Encrypt](https://letsencrypt.org/) | ACME certificate issuance and renewal |
-| [Cloudflare DNS plugin](https://certbot-dns-cloudflare.readthedocs.io/) | DNS-01 wildcard validation |
-| [OpenSSH](https://www.openssh.com/) | Authenticated SSH and SCP transport |
-| [OpenSSL](https://www.openssl.org/) | X.509, public-key and live TLS validation |
-| [Nginx](https://nginx.org/) | TLS termination and graceful reload |
-| [systemd](https://systemd.io/) | Scheduling, service state and journals |
-| [curl](https://curl.se/) / [jq](https://jqlang.org/) / [Telegram Bot API](https://core.telegram.org/bots/api) | Notifications and API response handling |
-| [GitHub Actions](https://github.com/indie-master/SSL-Renewal/actions) | Automated syntax and isolated regression tests |
+| [GNU Bash](https://www.gnu.org/software/bash/), coreutils, util-linux | Установщик, CLI, блокировки и транзакции |
+| [Certbot](https://certbot.eff.org/) / [Let's Encrypt](https://letsencrypt.org/) | Выпуск и продление по ACME |
+| [Cloudflare DNS plugin](https://certbot-dns-cloudflare.readthedocs.io/) | DNS-01 для wildcard |
+| [OpenSSH](https://www.openssh.com/) | SSH и SCP с аутентификацией |
+| [OpenSSL](https://www.openssl.org/) | Проверки X.509, ключей и TLS |
+| [Nginx](https://nginx.org/) | TLS и плавный reload |
+| [systemd](https://systemd.io/) | Таймеры, службы, журналы |
+| [curl](https://curl.se/), [jq](https://jqlang.org/), [Telegram Bot API](https://core.telegram.org/bots/api) | Уведомления и обработка ответов |
+| [GitHub Actions](https://github.com/indie-master/SSL-Renewal/actions) | Автоматические тесты |
 
-## Documentation
+## Документация
 
-| English | Русский |
+| Русский | English |
 | --- | --- |
-| [Installation](docs/INSTALLATION.md) | [Установка](docs/ru/INSTALLATION.md) |
-| [Configuration & CLI](docs/CONFIGURATION.md) | [Настройки и CLI](docs/ru/CONFIGURATION.md) |
-| [Cloudflare credentials](docs/CLOUDFLARE.md) | [Токен Cloudflare](docs/ru/CLOUDFLARE.md) |
-| [SSH onboarding](docs/SSH-ONBOARDING.md) | [Настройка SSH](docs/ru/SSH-ONBOARDING.md) |
-| [Operations, upgrades & rollback](docs/OPERATIONS.md) | [Эксплуатация и обновления](docs/ru/OPERATIONS.md) |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | [Диагностика](docs/ru/TROUBLESHOOTING.md) |
+| [Установка](docs/ru/INSTALLATION.md) | [Installation](docs/INSTALLATION.md) |
+| [Настройки и CLI](docs/ru/CONFIGURATION.md) | [Configuration & CLI](docs/CONFIGURATION.md) |
+| [Токен Cloudflare](docs/ru/CLOUDFLARE.md) | [Cloudflare credentials](docs/CLOUDFLARE.md) |
+| [Настройка SSH](docs/ru/SSH-ONBOARDING.md) | [SSH onboarding](docs/SSH-ONBOARDING.md) |
+| [Эксплуатация, обновление и откат](docs/ru/OPERATIONS.md) | [Operations](docs/OPERATIONS.md) |
+| [Диагностика](docs/ru/TROUBLESHOOTING.md) | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 
-## Security and project maturity
+## Безопасность и зрелость проекта
 
-Review the [security policy](SECURITY.md) before deployment. Keep API tokens and private keys out of Git and logs; verify SSH host keys independently. Use a single managed certificate only within a trusted fleet. Do not disable node renewal on hosts with unrelated certificates.
+Изучи [политику безопасности](SECURITY.md). Не помещай токены и приватные ключи в Git или логи; проверяй SSH-отпечатки независимо. Распространяй общий ключ только по доверенным серверам. Не отключай продление на нодах с независимыми сертификатами.
 
-Tests cover certificate health, Telegram API handling, SSH command serialization, interrupted activation and rollback, scheduling and local activation logic. They use isolated fixtures, not a real ACME account. A controlled deployment to a main host and ten nodes has also been accepted; this is not a benchmark, guarantee of zero downtime or proof of disk power-loss durability. The next actual unattended ACME renewal was not part of that acceptance.
+Автотесты проверяют здоровье сертификата, Telegram, передачу SSH-аргументов, прерывание установки и отката, расписание и локальную активацию. Используются изолированные тестовые данные, а не реальный ACME-аккаунт. Также пройден контрольный деплой на main и десять нод. Это не нагрузочный тест и не гарантия отсутствия простоев или восстановления после любого отключения питания. Следующее реальное автоматическое продление ACME не входило в эту приёмку.
 
-The two-file replacement is not globally atomic. Recovery requires an intact journal and filesystem. Multiple independent managed lineages and automatic remote served-leaf repair are not implemented. See [operations](docs/OPERATIONS.md).
+Замена двух файлов не является единой атомарной операцией. Для восстановления нужен сохранившийся журнал и файловая система. Управление несколькими независимыми lineage и автоматическое исправление устаревшего TLS на удалённой ноде пока не реализованы.
 
-## Contributing and license
+## Разработка и лицензия
 
-Created and maintained by **[indie-master](https://github.com/indie-master)**. Thanks to everyone who reports bugs, reviews changes and contributes code or documentation. The [GitHub contributors graph](https://github.com/indie-master/SSL-Renewal/graphs/contributors) reflects repository history.
+Автор и сопровождающий проекта — **[indie-master](https://github.com/indie-master)**. Спасибо всем, кто сообщает об ошибках, проверяет изменения и вносит вклад в код и документацию. [Граф участников GitHub](https://github.com/indie-master/SSL-Renewal/graphs/contributors) отражает реальную историю репозитория.
 
-Contributions are welcome: [contribution guide](CONTRIBUTING.md) · [changelog](CHANGELOG.md) · [report an issue](https://github.com/indie-master/SSL-Renewal/issues/new).
+Приветствуются форки и PR: [правила участия](CONTRIBUTING.md) · [история изменений](CHANGELOG.md) · [сообщить об ошибке](https://github.com/indie-master/SSL-Renewal/issues/new).
 
-Licensed under the [MIT License](LICENSE), copyright © 2026 indie-master. Third-party components retain their own licenses; see [third-party notices](THIRD_PARTY.md). This project is not affiliated with Let's Encrypt, Cloudflare or Telegram.
+Лицензия [MIT](LICENSE), copyright © 2026 indie-master. Сторонние компоненты распространяются на собственных условиях: [лицензии зависимостей](THIRD_PARTY.md). Проект не является официальным продуктом Let's Encrypt, Cloudflare или Telegram.
 
-<p align="center"><a href="https://github.com/indie-master/SSL-Renewal"><img src="assets/icon.svg" width="54" alt="SSL Renewal"></a><br>Built for operators who want fewer certificate surprises.</p>
+<p align="center"><a href="https://github.com/indie-master/SSL-Renewal"><img src="assets/icon.svg" width="54" alt="SSL Renewal"></a><br>Меньше ручной рутины. Больше контроля над сертификатами.</p>

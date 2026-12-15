@@ -1,6 +1,6 @@
 # Диагностика
 
-[English](../TROUBLESHOOTING.md) · [Главная](../../README.ru.md)
+[English](../TROUBLESHOOTING.md) · [Главная](../../README.md)
 
 Начинай с ssl-renewal status, ssl-renewal check --fleet и журналов, не с повторного выпуска сертификата.
 

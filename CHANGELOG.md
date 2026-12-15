@@ -4,6 +4,8 @@ This log documents accepted changes without inventing release tags or version nu
 
 ## Unreleased / В разработке
 
+- Russian-first homepage, localized Russian and English banners, upgrade instructions and repository housekeeping. / Русская главная страница, локализованные баннеры, инструкция обновления и очистка репозитория.
+
 - Bilingual project homepage and operator documentation, vector identity, terminal branding, about command and contributor/security guidance.
 - Двуязычная главная страница и инструкции, векторный логотип, оформление терминала, команда about, правила участия и безопасности.
 

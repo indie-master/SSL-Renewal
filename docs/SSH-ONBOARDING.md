@@ -1,6 +1,6 @@
 # SSH onboarding
 
-[Русский](ru/SSH-ONBOARDING.md) · [Home](../README.md)
+[Русский](ru/SSH-ONBOARDING.md) · [Home](../README.en.md)
 
 Main uses SSH and SCP to deliver the certificate chain and private key. No persistent node agent is required. The account must be able to write to the protected destination directory and validate/reload Nginx. The current runtime does not provide a restricted sudo wrapper; standard installation uses root or equivalent privileges.
 

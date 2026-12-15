@@ -1,6 +1,6 @@
 # Эксплуатация, обновление и восстановление
 
-[English](../OPERATIONS.md) · [Главная](../../README.ru.md)
+[English](../OPERATIONS.md) · [Главная](../../README.md)
 
 ## Ежедневный контроль
 
@@ -56,7 +56,9 @@ journalctl -u ssl-renewal-reconcile.service -n 50 --no-pager
 Выбери проверенный коммит в чистой копии репозитория. Сохрани конфиг, inventory, credentials, сертификаты и runtime в защищённом месте. Выполняй обновление в окно обслуживания, без активного продления, деплоя и проверки:
 
 ```bash
-git pull --ff-only
+git clone --branch main --single-branch https://github.com/indie-master/SSL-Renewal.git SSL-Renewal-update
+cd SSL-Renewal-update
+git rev-parse HEAD
 sudo bash install.sh upgrade
 ssl-renewal status
 ssl-renewal check --fleet

@@ -1,6 +1,6 @@
 # Installation
 
-[Русский](ru/INSTALLATION.md) · [Home](../README.md)
+[Русский](ru/INSTALLATION.md) · [Home](../README.en.md)
 
 ## Before you begin
 

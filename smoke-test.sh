@@ -49,7 +49,7 @@ done
 
 echo "Checking repository sanitization markers..."
 MARKER_REGEX='DEVELOPER_[A-Z_]+|[[:alnum:]._-]+\.ru([^[:alnum:]._-]|$)'
-if grep -R -n -E "$MARKER_REGEX" README.md README.ru.md docs assets CONTRIBUTING.md SECURITY.md CHANGELOG.md THIRD_PARTY.md install.sh scripts bootstrap.sh; then
+if grep -R -n -E "$MARKER_REGEX" README.md README.en.md README.ru.md docs assets CONTRIBUTING.md SECURITY.md CHANGELOG.md THIRD_PARTY.md install.sh scripts bootstrap.sh; then
   echo "Found disallowed/private markers" >&2
   exit 1
 fi

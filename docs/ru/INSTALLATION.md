@@ -1,6 +1,6 @@
 # Установка
 
-[English](../INSTALLATION.md) · [Главная](../../README.ru.md)
+[English](../INSTALLATION.md) · [Главная](../../README.md)
 
 ## Перед началом
 
